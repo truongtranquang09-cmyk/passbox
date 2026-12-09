@@ -62,7 +62,7 @@ businessRules:
     description: "Chỉ người dùng đã xác thực eKYC (ekycStatus == VERIFIED) mới được đăng tin, tạo tin tìm mua, thương lượng, đặt hàng hoặc nạp/rút tiền."
     source: "Bảng 2.5 (QT01), P01, FR01"
     x-decision: "D-19"
-    relatedFR: ["FR01"]
+    relatedFR: ["FR01", "FR07"]
     relatedUC: ["UC01", "UC02", "UC03", "UC05", "UC07", "UC08", "UC09", "UC12", "UC13"]
     errorCodes: ["KYC_REQUIRED"]
 
@@ -165,7 +165,7 @@ businessRules:
     title: "Hệ thống điểm tín nhiệm và chế tài dưới 50 điểm (UC24)"
     description: "Điểm tín nhiệm khởi tạo 80; hoàn tất giao dịch +5 cho mỗi bên; hủy hẹn hoặc vi phạm cam kết (hoặc khiếu nại sai) -20; gian dối chất lượng -50. Tài khoản dưới 50 điểm bị cấm đăng bán sản phẩm giá > 1.000.000 VNĐ và cấm giao dịch P2P (bắt buộc qua Hub)."
     source: "Bảng 2.5 (QT13), P08, FR04"
-    relatedFR: ["FR04"]
+    relatedFR: ["FR04", "FR20"]
     relatedUC: ["UC24", "UC05", "UC13", "UC17", "UC20", "UC23"]
     errorCodes: ["HIGH_VALUE_RESTRICTED", "P2P_NOT_ALLOWED"]
 
@@ -174,7 +174,7 @@ businessRules:
     description: "Trạm Hub chỉ hoạt động sau khi Admin phê duyệt hồ sơ và cấp Hub ID; Hub mở cửa tối thiểu 12 giờ mỗi ngày (hoặc tủ khóa 24/7); khi đặt hàng qua Hub chỉ chọn được Hub đang ACTIVE và còn StorageSlot trạng thái FREE phù hợp sizeClass của sản phẩm."
     source: "Bảng 2.5 (QT14), P07, FR09, FR10"
     x-decision: "D-21, D-22"
-    relatedFR: ["FR09", "FR10"]
+    relatedFR: ["FR09", "FR10", "FR21"]
     relatedUC: ["UC10", "UC11", "UC13"]
     errorCodes: ["VALIDATION_ERROR", "NOT_FOUND"]
 

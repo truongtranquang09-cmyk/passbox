@@ -9,6 +9,8 @@ info:
     Các sự kiện ngoài ORDER_ESCROWED và PICKUP_READY được suy ra từ máy trạng thái Order & Dispute và đánh dấu x-derived: true.
   contact:
     name: PassBox Architecture Team
+    url: https://passbox.example
+    email: architecture@passbox.example
   license:
     name: MIT
 

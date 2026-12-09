@@ -1,0 +1,383 @@
+# PassBox Business Rules & Timer Matrix
+# Sources: Bảng 2.4 (Luồng ngoại lệ), Bảng 2.5 (QT01–QT18), Bảng 2.6 (Xử lý tiền),
+#          Bảng 4.3 (FeePolicy, Order), Bảng 4.6 (Order State Machine), Mục 5.2.3
+# Internal Use Cases covered: UC23 (TimerService), UC24 (CreditScoreService)
+
+version: "0.1.0"
+
+constants:
+  currency: "VND"
+  timezone: "UTC"
+  # Fee & Policy defaults (stored in FeePolicy table, configurable by ADMIN)
+  fee:
+    platformFeeRate: 0.05          # QT03: 5% trên agreedPrice, thu từ người mua
+    vatRate: 0.08                  # x-decision: D-04 (minh họa 8% trên platformFee, cấu hình được)
+    hubShareRate: 0.40             # QT17: Hub nhận 40% của platformFee cho đơn qua Hub
+    storageFeePerDayVnd: 10000     # QT09: 10.000 VNĐ/ngày quá hạn nhận hàng tại Hub
+    storageFeeMaxDays: 3           # QT09: tối đa 3 ngày lưu kho
+    storageFeeCapRate: 0.20        # QT09: trần phí lưu kho = 20% agreedPrice
+    roundingMode: "FLOOR"          # x-decision: D-07
+  credit:
+    initialScore: 80               # QT13, P01
+    minScoreThreshold: 50          # QT12, QT13: ngưỡng bị hạn chế giao dịch
+    highValueLimitVnd: 1000000     # QT13, Bảng 2.4: cấm đăng bán > 1.000.000 VNĐ khi < 50 điểm
+    deltaSuccess: 5                # QT13: +5 điểm mỗi bên khi hoàn tất đơn
+    deltaCommitmentViolation: -20  # QT13: -20 điểm khi hủy hẹn / quá hạn / khiếu nại sai
+    deltaQualityFraud: -50         # QT13: -50 điểm khi gian dối chất lượng
+  search:
+    defaultRadiusKm: 3             # Mục 1.2.3, QT02/FR06
+    maxRadiusKm: 5                 # Mục 1.2.3, Bảng 5.5
+    paginationDefaultSize: 20      # x-decision: D-22
+    paginationMaxSize: 100         # x-decision: D-22
+  negotiation:
+    offerExpiryHours: 24           # QT05: Offer có hiệu lực 24 giờ
+    maxOfferRoundsPerSide: 3       # QT05: mỗi bên đề xuất tối đa 3 lượt
+    acceptedOrderDeadlineHours: 2  # QT05: người mua có 2 giờ để đặt hàng sau khi Accept
+  timers:
+    paymentExpiresMinutes: 15            # QT06: hạn thanh toán đơn & QR
+    paymentReconcileThresholdMinutes: 2  # Bảng 2.4: job đối soát gọi queryStatus nếu treo > 2 phút
+    sellerHubDropoffHours: 24            # QT08: hạn người bán gửi hàng tại Hub từ lúc ký quỹ
+    p2pHandoverHours: 48                 # QT12: hạn hai bên bàn giao P2P từ lúc ký quỹ
+    buyerHubPickupHours: 48              # QT09: hạn người mua đến Hub nhận hàng từ lúc STORED
+    inspectionTestMinutes: 15            # QT09: thời gian chạy thử tại bàn kỹ thuật có điện
+    inspectionDecisionMinutes: 5         # QT09: thêm 5 phút để quyết định
+    inspectionTotalMinutes: 20           # QT09, Bảng 2.4: quá 20 phút mặc định Đồng ý nhận
+    inspectionWarningAtMinute: 10        # Bảng 3.15 (4a): cảnh báo từ phút thứ 10
+    electronicWarrantyHoldHours: 24      # QT11: giữ tiền thêm 24 giờ cho đồ điện tử qua Hub
+    hiddenDefectReturnHours: 24          # P06, Bảng 2.4: đưa hàng về Hub trong 24 giờ khi khiếu nại lỗi ẩn
+    sellerReturnReclaimDays: 3           # QT09, Bảng 2.4: 3 ngày người bán thu hồi hàng quá hạn
+    disputeDecisionSlaBusinessDays: 3    # QT16: trọng tài xử lý trong 3 ngày làm việc
+    disputeAppealHours: 48               # QT16: 48 giờ kháng nghị 1 lần
+  hub:
+    minDailyOpenHours: 12                # QT14: mở tối thiểu 12h/ngày (hoặc tủ khóa 24/7)
+  auth:
+    jwtAccessTokenMinutes: 15            # x-decision: D-06
+    jwtRefreshTokenDays: 7               # x-decision: D-06
+  retention:
+    evidenceMinRetentionMonths: 12       # NFR08: lưu biên bản/ảnh/video tối thiểu 12 tháng
+
+businessRules:
+  - code: QT01
+    title: "Bắt buộc xác thực eKYC trước giao dịch"
+    description: "Chỉ người dùng đã xác thực eKYC (ekycStatus == VERIFIED) mới được đăng tin, tạo tin tìm mua, thương lượng, đặt hàng hoặc nạp/rút tiền."
+    source: "Bảng 2.5 (QT01), P01, FR01"
+    x-decision: "D-19"
+    relatedFR: ["FR01"]
+    relatedUC: ["UC01", "UC02", "UC03", "UC05", "UC07", "UC08", "UC09", "UC12", "UC13"]
+    errorCodes: ["KYC_REQUIRED"]
+
+  - code: QT02
+    title: "Trường bắt buộc của tin đăng bán"
+    description: "Tin đăng bán bắt buộc có tỷ lệ hao mòn (wearPercent 0..100), danh sách phụ kiện (accessories), kích thước (sizeClass: S, M, L) và video vận hành (videoUrl); đồ điện tử (ELECTRONICS, COMPUTERS, PHONES) bắt buộc có Serial/IMEI."
+    source: "Bảng 2.5 (QT02), P02, FR05"
+    x-decision: "D-20"
+    relatedFR: ["FR05"]
+    relatedUC: ["UC05"]
+    errorCodes: ["VALIDATION_ERROR"]
+
+  - code: QT03
+    title: "Cơ cấu phí sàn 5% và VAT trên phí sàn"
+    description: "Phí sàn là feeRate (mặc định 5%) trên agreedPrice, thu từ người mua; VAT (vatRate mặc định 8%) tính trên platformFee (không tính trên giá sản phẩm), làm tròn xuống số nguyên VNĐ; người bán nhận đủ 100% giá đã chốt."
+    source: "Bảng 2.5 (QT03), P03, FR03"
+    x-decision: "D-04, D-07"
+    relatedFR: ["FR03"]
+    relatedUC: ["UC04", "UC13", "UC17"]
+    errorCodes: ["VALIDATION_ERROR"]
+
+  - code: QT04
+    title: "Minh bạch ba thành phần giá trên đơn hàng"
+    description: "totalAmount = agreedPrice + platformFee + vat; cả ba thành phần phải lưu tại thời điểm tạo đơn và hiển thị tách bạch trên phiếu đặt hàng."
+    source: "Bảng 2.5 (QT04), P03, FR12"
+    relatedFR: ["FR12"]
+    relatedUC: ["UC13"]
+    errorCodes: ["VALIDATION_ERROR"]
+
+  - code: QT05
+    title: "Quy tắc thương lượng giá (Offer)"
+    description: "Offer có hiệu lực 24 giờ; mỗi bên được đề xuất tối đa 3 lượt; chỉ bên nhận Offer mới được phản hồi (ACCEPT, DECLINE, COUNTER); sau khi Offer được chấp nhận, người mua có 2 giờ để đặt hàng; mỗi tin đăng chỉ có tối đa 1 Offer ở trạng thái ACCEPTED còn hạn tại một thời điểm."
+    source: "Bảng 2.5 (QT05), P03, FR11, FR17"
+    x-decision: "D-16"
+    relatedFR: ["FR11", "FR17"]
+    relatedUC: ["UC12", "UC08", "UC23"]
+    errorCodes: ["OFFER_EXPIRED", "INVALID_TRANSITION", "FORBIDDEN", "VALIDATION_ERROR"]
+
+  - code: QT06
+    title: "Hạn thanh toán đơn hàng 15 phút"
+    description: "Hạn thanh toán là 15 phút kể từ khi tạo đơn (mã QR dùng chung hạn này); quá hạn thì TimerService (UC23) tự động hủy đơn (CANCELLED) và mở bán lại tin đăng (OPEN)."
+    source: "Bảng 2.5 (QT06), P03, FR12, FR17"
+    x-decision: "D-23"
+    relatedFR: ["FR12", "FR17"]
+    relatedUC: ["UC13", "UC23"]
+    errorCodes: ["DEADLINE_PASSED", "INVALID_TRANSITION"]
+
+  - code: QT07
+    title: "Khóa tin đăng khi ký quỹ thành công"
+    description: "Khi ký quỹ thành công, tin đăng chuyển RESERVED; mỗi tin đăng chỉ có tối đa 1 đơn ở trạng thái đang xử lý (không thuộc COMPLETED, REFUNDED, CANCELLED) tại một thời điểm."
+    source: "Bảng 2.5 (QT07), P03, FR12"
+    relatedFR: ["FR12"]
+    relatedUC: ["UC13", "UC22"]
+    errorCodes: ["LISTING_RESERVED"]
+
+  - code: QT08
+    title: "Hạn người bán gửi hàng tại Hub 24 giờ"
+    description: "Với đơn giao qua Hub, người bán có 24 giờ kể từ lúc ký quỹ (ESCROWED) để mang hàng ra Hub; quá hạn thì tự động hủy đơn (CANCELLED), hoàn 100% (agreedPrice + platformFee + vat) vào ví khả dụng người mua, trừ 20 điểm người bán và mở lại tin đăng."
+    source: "Bảng 2.5 (QT08), P04, FR13, FR17, Mục 5.2.3"
+    x-decision: "D-03, D-23"
+    relatedFR: ["FR13", "FR17"]
+    relatedUC: ["UC14", "UC23", "UC24"]
+    errorCodes: ["DEADLINE_PASSED", "INVALID_TRANSITION"]
+
+  - code: QT09
+    title: "Hạn nhận hàng 48 giờ, kiểm tra 15+5 phút và phí lưu kho"
+    description: "Người mua có 48 giờ nhận hàng kể từ lúc nhập kho (STORED) và tối đa 15 phút kiểm tra có điện + 5 phút quyết định (quá 20 phút mặc định Đồng ý nhận; cảnh báo từ phút 10). Quá 48 giờ nhận hàng: đơn chuyển RETURNING, trừ 20 điểm người mua, tính phí lưu kho 10.000 VNĐ/ngày (tối đa 3 ngày và không quá 20% agreedPrice) trừ vào tiền ký quỹ của người mua; người bán có 3 ngày thu hồi hàng; hết hạn thu hồi trừ 20 điểm người bán."
+    source: "Bảng 2.5 (QT09), P04, FR14, FR17, FR22"
+    x-decision: "D-03, D-08, D-14"
+    relatedFR: ["FR14", "FR17", "FR22"]
+    relatedUC: ["UC15", "UC23", "UC24", "UC25"]
+    errorCodes: ["DEADLINE_PASSED", "INVALID_TRANSITION"]
+
+  - code: QT10
+    title: "Điểm kiểm soát duy nhất cho giải ngân và thay đổi tiền"
+    description: "Tiền ký quỹ chỉ được giải ngân sau khi người mua nghiệm thu, khi hết thời gian bảo đảm 24 giờ, hoặc theo phán quyết trọng tài. Mọi thay đổi số dư ví đều phải đi qua EscrowService trong một giao dịch CSDL nguyên tử và ghi nhận WalletTransaction bất biến."
+    source: "Bảng 2.5 (QT10), P04, P06, FR16, FR19, Mục 4.3"
+    relatedFR: ["FR16", "FR19"]
+    relatedUC: ["UC17", "UC20", "UC22", "UC23"]
+    errorCodes: ["INVALID_TRANSITION", "INSUFFICIENT_BALANCE"]
+
+  - code: QT11
+    title: "Bảo đảm lỗi ẩn 24 giờ cho thiết bị điện tử giao qua Hub"
+    description: "Đồ điện tử (ELECTRONICS, COMPUTERS, PHONES) giao qua Hub được giữ tiền thêm 24 giờ (HOLDING) sau khi nhận để xử lý lỗi ẩn phần cứng. Giao dịch P2P không có thời gian bảo đảm này và giao diện phải cảnh báo người mua ở bước chọn hình thức giao nhận."
+    source: "Bảng 2.5 (QT11), P06, FR18"
+    x-decision: "D-03, D-20"
+    relatedFR: ["FR18"]
+    relatedUC: ["UC15", "UC17", "UC18", "UC23"]
+    errorCodes: ["INVALID_TRANSITION", "DEADLINE_PASSED"]
+
+  - code: QT12
+    title: "Quy tắc bàn giao trực tiếp P2P"
+    description: "Mã QR bàn giao P2P chỉ dùng một lần; người mua quét thành công thì giải ngân ngay (COMPLETED, không có bảo đảm lỗi ẩn); hai bên có 48 giờ kể từ lúc ký quỹ để gặp, quá hạn hủy đơn và hoàn 100% không trừ điểm; chỉ cho phép P2P khi cả hai bên có creditScore >= 50. Sau khi quét QR không có tranh chấp hoàn tiền."
+    source: "Bảng 2.5 (QT12), P05, FR15, FR17"
+    relatedFR: ["FR15", "FR17"]
+    relatedUC: ["UC16", "UC17", "UC23"]
+    errorCodes: ["P2P_NOT_ALLOWED", "DEADLINE_PASSED", "INVALID_TRANSITION"]
+
+  - code: QT13
+    title: "Hệ thống điểm tín nhiệm và chế tài dưới 50 điểm (UC24)"
+    description: "Điểm tín nhiệm khởi tạo 80; hoàn tất giao dịch +5 cho mỗi bên; hủy hẹn hoặc vi phạm cam kết (hoặc khiếu nại sai) -20; gian dối chất lượng -50. Tài khoản dưới 50 điểm bị cấm đăng bán sản phẩm giá > 1.000.000 VNĐ và cấm giao dịch P2P (bắt buộc qua Hub)."
+    source: "Bảng 2.5 (QT13), P08, FR04"
+    relatedFR: ["FR04"]
+    relatedUC: ["UC24", "UC05", "UC13", "UC17", "UC20", "UC23"]
+    errorCodes: ["HIGH_VALUE_RESTRICTED", "P2P_NOT_ALLOWED"]
+
+  - code: QT14
+    title: "Điều kiện hoạt động và chọn Trạm Hub"
+    description: "Trạm Hub chỉ hoạt động sau khi Admin phê duyệt hồ sơ và cấp Hub ID; Hub mở cửa tối thiểu 12 giờ mỗi ngày (hoặc tủ khóa 24/7); khi đặt hàng qua Hub chỉ chọn được Hub đang ACTIVE và còn StorageSlot trạng thái FREE phù hợp sizeClass của sản phẩm."
+    source: "Bảng 2.5 (QT14), P07, FR09, FR10"
+    x-decision: "D-21, D-22"
+    relatedFR: ["FR09", "FR10"]
+    relatedUC: ["UC10", "UC11", "UC13"]
+    errorCodes: ["VALIDATION_ERROR", "NOT_FOUND"]
+
+  - code: QT15
+    title: "Miễn trừ lỗi do Hub và bồi thường mất/hỏng hàng tại Hub"
+    description: "Lỗi do Hub (đóng cửa đột xuất, hết ngăn, hỏng thiết bị) không tính vào hạn 24h/48h của người bán và người mua (Admin gia hạn). Hàng mất hoặc hỏng khi Hub đang lưu giữ: hoàn 100% cho người mua (316.200 trên đơn mẫu), nền tảng truy thu đối tác Hub tối đa bằng giá trị đơn (agreedPrice), điểm tín nhiệm hai bên không đổi."
+    source: "Bảng 2.5 (QT15), Bảng 2.4, Bảng 2.6, P04, P06, FR13"
+    x-decision: "D-10"
+    relatedFR: ["FR13", "FR19"]
+    relatedUC: ["UC14", "UC19", "UC20"]
+    errorCodes: ["INTERNAL_ERROR", "INVALID_TRANSITION"]
+
+  - code: QT16
+    title: "Quy tắc phân xử tranh chấp và kháng nghị"
+    description: "Trọng tài xử lý trong SLA 3 ngày làm việc với 3 phán quyết: REFUND_BUYER, RELEASE_SELLER, PARTIAL_REFUND. Hoàn phí sàn và VAT chỉ áp dụng khi hoàn toàn bộ do lỗi bên bán hoặc Hub; hoàn một phần và giải ngân thì phí và VAT được giữ. Hoàn tiền chỉ thực hiện khi hàng đã nằm tại Hub (trừ trường hợp Hub từ chối nhập kho). Khiếu nại lỗi ẩn phải đưa hàng về Hub trong 24 giờ, quá hạn hồ sơ tự đóng và giải ngân người bán. Mỗi tranh chấp có thời hạn kháng nghị 48 giờ một lần (chuyển trọng tài khác hoặc Admin); trong thời gian kháng nghị hoãn thực thi tiền."
+    source: "Bảng 2.5 (QT16), Bảng 3.21, Mục 5.2.3f, P06, FR19"
+    x-decision: "D-11, D-12, D-13, D-15"
+    relatedFR: ["FR19"]
+    relatedUC: ["UC18", "UC19", "UC20", "UC23", "UC24"]
+    errorCodes: ["DISPUTE_CLOSED", "ITEM_NOT_AT_HUB", "DEADLINE_PASSED", "INVALID_TRANSITION"]
+
+  - code: QT17
+    title: "Phân chia doanh thu cho Trạm Hub"
+    description: "Với đơn giao qua Hub khi nền tảng giữ phí sàn, Hub nhận hubShareRate (mặc định 40%) của platformFee (làm tròn xuống) và toàn bộ storageFee (nếu có); đơn P2P nền tảng giữ toàn bộ phí sàn và VAT."
+    source: "Bảng 2.5 (QT17), P04, P08, FR03"
+    x-decision: "D-07, D-09"
+    relatedFR: ["FR03", "FR16"]
+    relatedUC: ["UC04", "UC17", "UC25"]
+    errorCodes: []
+
+  - code: QT18
+    title: "Hạn mức nạp/rút chống rửa tiền và danh mục hàng cấm"
+    description: "Nạp, rút tiền có hạn mức theo ngày do đối tác thanh toán và chính sách chống rửa tiền quy định; danh mục hàng cấm hoặc hàng nghi vấn nguồn gốc không được đăng bán."
+    source: "Bảng 2.5 (QT18), NFR09, P01, P02, FR02, FR05"
+    relatedFR: ["FR02", "FR05"]
+    relatedUC: ["UC02", "UC03", "UC05"]
+    errorCodes: ["VALIDATION_ERROR", "FORBIDDEN"]
+
+timerMatrix:
+  - timerId: TMR-01
+    name: "Hết hạn thanh toán đơn hàng"
+    column: "Order.paymentExpiresAt"
+    duration: "15 phút từ lúc tạo đơn (PENDING_PAYMENT)"
+    liableParty: "BUYER"
+    triggerCondition: "status == PENDING_PAYMENT && now > paymentExpiresAt"
+    outcome: "Order -> CANCELLED; Listing -> OPEN"
+    creditDelta: "NONE (0)"
+    moneySettlement: "Chưa có tiền bị giữ; không hoàn tiền"
+    internalUC: "UC23"
+    source: "QT06, Bảng 2.4, Bảng 2.6, Bảng 4.6"
+
+  - timerId: TMR-02
+    name: "Đối soát thanh toán QR bị treo / mất webhook"
+    column: "Payment.createdAt"
+    duration: "Quá 2 phút kể từ lúc tạo Payment QR PENDING mà đơn còn hạn"
+    liableParty: "GATEWAY"
+    triggerCondition: "Payment.method == QR && Payment.status == PENDING && now - Payment.createdAt > 2m && now <= Order.paymentExpiresAt"
+    outcome: "Gọi PaymentGateway.queryStatus(transactionRef); nếu PAID thì gọi EscrowService.lockEscrow"
+    creditDelta: "NONE (0)"
+    moneySettlement: "Nếu PAID thì khóa totalAmount vào holdingBalance người mua"
+    internalUC: "UC22, UC23"
+    source: "Bảng 2.4 (dòng 17), NFR05"
+
+  - timerId: TMR-03
+    name: "Hết hạn phản hồi Offer"
+    column: "Offer.expiresAt"
+    duration: "24 giờ từ lúc tạo Offer PENDING"
+    liableParty: "RESPONDER"
+    triggerCondition: "Offer.status == PENDING && now > expiresAt"
+    outcome: "Offer -> EXPIRED"
+    creditDelta: "NONE (0)"
+    moneySettlement: "Không phát sinh"
+    internalUC: "UC23"
+    source: "QT05, Bảng 4.3"
+
+  - timerId: TMR-04
+    name: "Hết hạn đặt hàng sau khi Offer được chấp nhận"
+    column: "Offer.orderDeadline"
+    duration: "2 giờ từ lúc Offer chuyển ACCEPTED"
+    liableParty: "BUYER"
+    triggerCondition: "Offer.status == ACCEPTED && no Order created && now > orderDeadline"
+    outcome: "Offer -> EXPIRED; người bán được chấp nhận Offer khác"
+    creditDelta: "NONE (0)"
+    moneySettlement: "Không phát sinh"
+    internalUC: "UC23"
+    source: "QT05, Bảng 2.4"
+
+  - timerId: TMR-05
+    name: "Người bán quá hạn gửi hàng ra Hub"
+    column: "Order.sellerDeadline"
+    duration: "24 giờ từ lúc ký quỹ (ESCROWED, handoverType == HUB)"
+    liableParty: "SELLER"
+    triggerCondition: "status == ESCROWED && handoverType == HUB && now > sellerDeadline"
+    outcome: "Order -> CANCELLED; Listing -> OPEN"
+    creditDelta: "SELLER -20"
+    moneySettlement: "Hoàn 100% (agreedPrice + platformFee + vat) từ holdingBalance về availableBalance người mua; nền tảng giữ 0; Hub giữ 0"
+    internalUC: "UC23, UC24"
+    source: "QT08, Bảng 2.4, Bảng 2.6, Bảng 4.6"
+
+  - timerId: TMR-06
+    name: "Quá hạn bàn giao trực tiếp P2P"
+    column: "Order.sellerDeadline"
+    duration: "48 giờ từ lúc ký quỹ (ESCROWED, handoverType == P2P)"
+    liableParty: "NONE (không xác định được bên lỗi)"
+    triggerCondition: "status == ESCROWED && handoverType == P2P && now > sellerDeadline"
+    outcome: "Order -> CANCELLED; Listing -> OPEN"
+    creditDelta: "NONE (0)"
+    moneySettlement: "Hoàn 100% (agreedPrice + platformFee + vat) về availableBalance người mua; nền tảng giữ 0"
+    internalUC: "UC23"
+    source: "QT12, Bảng 2.4, Bảng 2.6, Bảng 4.6"
+
+  - timerId: TMR-07
+    name: "Người mua quá hạn nhận hàng tại Hub"
+    column: "Order.buyerDeadline"
+    duration: "48 giờ từ lúc nhập kho (STORED)"
+    liableParty: "BUYER"
+    triggerCondition: "status == STORED && now > buyerDeadline"
+    outcome: "Order -> RETURNING; returnDeadline = now + 3 days"
+    creditDelta: "BUYER -20"
+    moneySettlement: "Chưa tất toán ngay; bắt đầu tính phí lưu kho 10.000 VNĐ/ngày (tối đa 3 ngày, trần 20% agreedPrice)"
+    internalUC: "UC23, UC24"
+    source: "QT09, Bảng 2.4, Bảng 4.6"
+
+  - timerId: TMR-08
+    name: "Hết thời gian kiểm tra hàng tại Hub"
+    column: "Order.inspectionDeadline"
+    duration: "20 phút (15 phút thử + 5 phút quyết định; cảnh báo từ phút 10)"
+    liableParty: "BUYER"
+    triggerCondition: "status == INSPECTING && now > inspectionDeadline"
+    outcome: "Mặc định Đồng ý nhận: nếu đồ điện tử -> HOLDING (holdUntil = now + 24h); nếu không -> COMPLETED (UC17)"
+    creditDelta: "NONE khi vào HOLDING; BUYER +5, SELLER +5 khi COMPLETED"
+    moneySettlement: "Giữ nguyên khi vào HOLDING; giải ngân agreedPrice cho seller, platformFee + vat (chia Hub) khi COMPLETED"
+    internalUC: "UC17, UC23, UC24"
+    source: "QT09, Bảng 2.4, Bảng 3.15 (4a), Bảng 4.6"
+
+  - timerId: TMR-09
+    name: "Hết hạn bảo đảm lỗi ẩn 24 giờ (đồ điện tử qua Hub)"
+    column: "Order.holdUntil"
+    duration: "24 giờ từ lúc nghiệm thu tại Hub (HOLDING)"
+    liableParty: "NONE"
+    triggerCondition: "status == HOLDING && now > holdUntil"
+    outcome: "Order -> COMPLETED (gọi UC17)"
+    creditDelta: "BUYER +5, SELLER +5"
+    moneySettlement: "Giải ngân 100% agreedPrice cho người bán; nền tảng giữ platformFee + vat (chia Hub 40% platformFee)"
+    internalUC: "UC17, UC23, UC24"
+    source: "QT11, Bảng 2.6, Bảng 4.6"
+
+  - timerId: TMR-10
+    name: "Người mua không đưa hàng khiếu nại lỗi ẩn về Hub"
+    column: "Order.evidenceReturnDeadline"
+    duration: "24 giờ từ lúc mở tranh chấp khi ở HOLDING (Dispute.status == AWAITING_RETURN)"
+    liableParty: "BUYER"
+    triggerCondition: "Order.status == DISPUTED && Dispute.status == AWAITING_RETURN && now > evidenceReturnDeadline"
+    outcome: "Dispute -> CLOSED; Order -> COMPLETED (tự động giải ngân)"
+    creditDelta: "NONE (hoặc giữ theo UC20/UC23 mặc định giải ngân)"
+    moneySettlement: "Giải ngân 100% agreedPrice cho người bán; giữ platformFee + vat (chia Hub 40% platformFee)"
+    internalUC: "UC17, UC23"
+    source: "QT16, Bảng 2.4, Bảng 3.21 (*), Bảng 4.6"
+
+  - timerId: TMR-11
+    name: "Hết hạn người bán thu hồi hàng quá hạn tại Hub"
+    column: "Order.returnDeadline"
+    duration: "3 ngày từ lúc Order chuyển RETURNING"
+    liableParty: "SELLER"
+    triggerCondition: "Order.status == RETURNING && now > returnDeadline"
+    outcome: "Order -> CANCELLED; dừng phí lưu kho; Admin liên hệ người bán"
+    creditDelta: "SELLER -20 (lưu ý: BUYER đã bị -20 khi chuyển RETURNING)"
+    moneySettlement: "Tất toán phí lưu kho 3 ngày (trần 20% agreedPrice) cho Hub; hoàn (agreedPrice - storageFee) cho người mua; giữ platformFee + vat (chia Hub 40% platformFee)"
+    internalUC: "UC23, UC24, UC25"
+    source: "QT09, Bảng 2.4, Bảng 2.6, Bảng 4.6"
+
+  - timerId: TMR-12
+    name: "Hết hạn kháng nghị phán quyết tranh chấp"
+    column: "Dispute.appealUntil"
+    duration: "48 giờ từ lúc phán quyết lần 1 (Dispute.status == DECIDED)"
+    liableParty: "NONE"
+    triggerCondition: "Dispute.status == DECIDED && now > appealUntil"
+    outcome: "Dispute -> CLOSED; thực thi phán quyết qua EscrowService (Order -> COMPLETED hoặc REFUNDED) và áp dụng CreditScoreService"
+    creditDelta: "Theo phán quyết: SELLER -20/-50 hoặc BUYER -20 hoặc 0"
+    moneySettlement: "REFUND_BUYER: hoàn 100% (truy thu Hub nếu penalizedParty == HUB); RELEASE_SELLER: giải ngân 100% & giữ phí/VAT; PARTIAL_REFUND: hoàn refundAmount, giải ngân agreedPrice - refundAmount, giữ phí/VAT"
+    internalUC: "UC20, UC23, UC24"
+    source: "QT16, Bảng 2.6, Bảng 3.21 (7a), Mục 5.2.3f"
+
+internalServices:
+  UC23:
+    name: "TimerService (Tự động xử lý quá hạn)"
+    visibility: "INTERNAL_ONLY (no public REST endpoint)"
+    schedule: "Quét mỗi phút (Spring Scheduler) dựa trên các cột thời hạn lưu trong PostgreSQL"
+    responsibilities:
+      - "Hủy đơn quá 15 phút thanh toán (TMR-01)"
+      - "Đối soát Payment QR treo > 2 phút (TMR-02)"
+      - "Đóng Offer hết hạn 24h hoặc 2h đặt hàng (TMR-03, TMR-04)"
+      - "Hủy đơn quá 24h gửi hàng Hub hoặc 48h bàn giao P2P (TMR-05, TMR-06)"
+      - "Chuyển RETURNING khi quá 48h nhận hàng Hub (TMR-07)"
+      - "Tự động nghiệm thu khi quá 20 phút kiểm tra tại Hub (TMR-08)"
+      - "Tự động giải ngân khi hết 24h bảo đảm đồ điện tử (TMR-09)"
+      - "Đóng khiếu nại lỗi ẩn khi quá 24h không trả hàng về Hub (TMR-10)"
+      - "Tất toán lưu kho và đóng đơn quá 3 ngày thu hồi (TMR-11)"
+      - "Thực thi phán quyết tranh chấp sau 48h hết hạn kháng nghị (TMR-12)"
+  UC24:
+    name: "CreditScoreService (Cập nhật điểm tín nhiệm)"
+    visibility: "INTERNAL_ONLY (no public REST endpoint)"
+    invariants:
+      - "User.creditScore = 80 + SUM(CreditEvent.delta)"
+      - "Mọi thay đổi đều ghi bản ghi CreditEvent bất biến"
+      - "Nếu creditScore < 50: chặn P2P (422 P2P_NOT_ALLOWED) và chặn đăng bán > 1.000.000 VNĐ (422 HIGH_VALUE_RESTRICTED)"

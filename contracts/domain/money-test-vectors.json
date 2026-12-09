@@ -1,0 +1,477 @@
+{
+  "version": "0.1.0",
+  "currency": "VND",
+  "roundingRule": "FLOOR_TO_INTEGER_VND",
+  "sources": [
+    "Bảng 2.6 (Xử lý tiền theo kịch bản)",
+    "Bảng 2.4 (Luồng ngoại lệ)",
+    "Bảng 2.5 (QT03, QT08, QT09, QT12, QT15, QT16, QT17)",
+    "Mục 5.2.3 (Ví dụ đơn mẫu 300.000 + 15.000 + 1.200 = 316.200)"
+  ],
+  "notes": {
+    "x-decision": "D-04, D-07, D-08, D-09, D-10, D-17",
+    "accountingInvariant": "For every settled escrow order (excluding gateway unmatched wallet credit), buyerRefund + sellerReceive + platformKeep + hubShare + hubStorageFee == totalPaid (when payment succeeded), where grossFeeAndVat = platformKeep + hubShare."
+  },
+  "defaultPolicy": {
+    "feeRate": 0.05,
+    "vatRate": 0.08,
+    "hubShareRate": 0.4,
+    "storageFeePerDay": 10000,
+    "storageFeeMaxDays": 3,
+    "storageFeeCapRate": 0.2,
+    "minScore": 50,
+    "highValueLimit": 1000000
+  },
+  "vectors": [
+    {
+      "id": "TV-01",
+      "category": "TABLE_2_6",
+      "name": "Hoàn tất giao nhận qua Hub",
+      "source": "Bảng 2.6 dòng 1",
+      "input": {
+        "agreedPrice": 300000,
+        "handoverType": "HUB",
+        "isElectronic": false,
+        "outcome": "COMPLETED"
+      },
+      "expected": {
+        "platformFee": 15000,
+        "vat": 1200,
+        "totalAmount": 316200,
+        "buyerRefund": 0,
+        "sellerReceive": 300000,
+        "platformKeep": 10200,
+        "hubShare": 6000,
+        "hubStorageFee": 0,
+        "grossFeeAndVat": 16200,
+        "creditDelta": {
+          "buyer": 5,
+          "seller": 5
+        }
+      }
+    },
+    {
+      "id": "TV-02",
+      "category": "TABLE_2_6",
+      "name": "Hoàn tất giao nhận trực tiếp P2P",
+      "source": "Bảng 2.6 dòng 1, QT17",
+      "input": {
+        "agreedPrice": 300000,
+        "handoverType": "P2P",
+        "isElectronic": true,
+        "outcome": "COMPLETED"
+      },
+      "expected": {
+        "platformFee": 15000,
+        "vat": 1200,
+        "totalAmount": 316200,
+        "buyerRefund": 0,
+        "sellerReceive": 300000,
+        "platformKeep": 16200,
+        "hubShare": 0,
+        "hubStorageFee": 0,
+        "grossFeeAndVat": 16200,
+        "creditDelta": {
+          "buyer": 5,
+          "seller": 5
+        }
+      }
+    },
+    {
+      "id": "TV-03",
+      "category": "TABLE_2_6",
+      "name": "Không thanh toán trong 15 phút",
+      "source": "Bảng 2.6 dòng 2, QT06",
+      "input": {
+        "agreedPrice": 300000,
+        "handoverType": "HUB",
+        "outcome": "CANCELLED_PAYMENT_EXPIRED"
+      },
+      "expected": {
+        "platformFee": 15000,
+        "vat": 1200,
+        "totalAmount": 316200,
+        "totalPaid": 0,
+        "buyerRefund": 0,
+        "sellerReceive": 0,
+        "platformKeep": 0,
+        "hubShare": 0,
+        "hubStorageFee": 0,
+        "grossFeeAndVat": 0,
+        "creditDelta": {
+          "buyer": 0,
+          "seller": 0
+        }
+      }
+    },
+    {
+      "id": "TV-04",
+      "category": "TABLE_2_6",
+      "name": "Người bán không gửi hàng tại Hub trong 24 giờ",
+      "source": "Bảng 2.6 dòng 3, QT08",
+      "input": {
+        "agreedPrice": 300000,
+        "handoverType": "HUB",
+        "outcome": "CANCELLED_SELLER_TIMEOUT"
+      },
+      "expected": {
+        "platformFee": 15000,
+        "vat": 1200,
+        "totalAmount": 316200,
+        "buyerRefund": 316200,
+        "sellerReceive": 0,
+        "platformKeep": 0,
+        "hubShare": 0,
+        "hubStorageFee": 0,
+        "grossFeeAndVat": 0,
+        "creditDelta": {
+          "buyer": 0,
+          "seller": -20
+        }
+      }
+    },
+    {
+      "id": "TV-05",
+      "category": "TABLE_2_6",
+      "name": "P2P quá 48 giờ không bàn giao",
+      "source": "Bảng 2.6 dòng 4, QT12",
+      "input": {
+        "agreedPrice": 300000,
+        "handoverType": "P2P",
+        "outcome": "CANCELLED_P2P_TIMEOUT"
+      },
+      "expected": {
+        "platformFee": 15000,
+        "vat": 1200,
+        "totalAmount": 316200,
+        "buyerRefund": 316200,
+        "sellerReceive": 0,
+        "platformKeep": 0,
+        "hubShare": 0,
+        "hubStorageFee": 0,
+        "grossFeeAndVat": 0,
+        "creditDelta": {
+          "buyer": 0,
+          "seller": 0
+        }
+      }
+    },
+    {
+      "id": "TV-06",
+      "category": "TABLE_2_6",
+      "name": "Người mua quá hạn nhận 48h, lưu kho 3 ngày (30.000 < trần 20% = 60.000)",
+      "source": "Bảng 2.6 dòng 5, QT09, QT17",
+      "x-decision": "D-08, D-09",
+      "input": {
+        "agreedPrice": 300000,
+        "handoverType": "HUB",
+        "overdueDays": 3,
+        "sellerPickedUpReturn": true,
+        "outcome": "CANCELLED_BUYER_NO_PICKUP"
+      },
+      "expected": {
+        "platformFee": 15000,
+        "vat": 1200,
+        "totalAmount": 316200,
+        "storageFee": 30000,
+        "buyerRefund": 270000,
+        "sellerReceive": 0,
+        "platformKeep": 10200,
+        "hubShare": 6000,
+        "hubStorageFee": 30000,
+        "grossFeeAndVat": 16200,
+        "creditDelta": {
+          "buyer": -20,
+          "seller": 0
+        }
+      }
+    },
+    {
+      "id": "TV-07",
+      "category": "TABLE_2_6",
+      "name": "Phán quyết hoàn tiền toàn bộ do lỗi người bán (gian dối chất lượng -50)",
+      "source": "Bảng 2.6 dòng 6, QT16",
+      "input": {
+        "agreedPrice": 300000,
+        "handoverType": "HUB",
+        "decision": "REFUND_BUYER",
+        "penalizedParty": "SELLER",
+        "fraud": true,
+        "itemAtHub": true
+      },
+      "expected": {
+        "platformFee": 15000,
+        "vat": 1200,
+        "totalAmount": 316200,
+        "buyerRefund": 316200,
+        "sellerReceive": 0,
+        "platformKeep": 0,
+        "hubShare": 0,
+        "hubStorageFee": 0,
+        "grossFeeAndVat": 0,
+        "creditDelta": {
+          "buyer": 0,
+          "seller": -50
+        }
+      }
+    },
+    {
+      "id": "TV-08",
+      "category": "TABLE_2_6",
+      "name": "Phán quyết giải ngân người bán do khiếu nại không đúng",
+      "source": "Bảng 2.6 dòng 7, QT16",
+      "x-decision": "D-09",
+      "input": {
+        "agreedPrice": 300000,
+        "handoverType": "HUB",
+        "decision": "RELEASE_SELLER",
+        "penalizedParty": "BUYER"
+      },
+      "expected": {
+        "platformFee": 15000,
+        "vat": 1200,
+        "totalAmount": 316200,
+        "buyerRefund": 0,
+        "sellerReceive": 300000,
+        "platformKeep": 10200,
+        "hubShare": 6000,
+        "hubStorageFee": 0,
+        "grossFeeAndVat": 16200,
+        "creditDelta": {
+          "buyer": -20,
+          "seller": 0
+        }
+      }
+    },
+    {
+      "id": "TV-09",
+      "category": "TABLE_2_6",
+      "name": "Phán quyết hoàn một phần (hoàn 100.000, giữ phí và VAT)",
+      "source": "Bảng 2.6 dòng 8, QT16",
+      "x-decision": "D-09",
+      "input": {
+        "agreedPrice": 300000,
+        "handoverType": "HUB",
+        "decision": "PARTIAL_REFUND",
+        "refundAmount": 100000,
+        "penalizedParty": "NONE"
+      },
+      "expected": {
+        "platformFee": 15000,
+        "vat": 1200,
+        "totalAmount": 316200,
+        "buyerRefund": 100000,
+        "sellerReceive": 200000,
+        "platformKeep": 10200,
+        "hubShare": 6000,
+        "hubStorageFee": 0,
+        "grossFeeAndVat": 16200,
+        "creditDelta": {
+          "buyer": 0,
+          "seller": 0
+        }
+      }
+    },
+    {
+      "id": "TV-10",
+      "category": "TABLE_2_6",
+      "name": "Hàng mất hoặc hỏng khi đang lưu kho tại Hub",
+      "source": "Bảng 2.6 dòng 9, QT15",
+      "x-decision": "D-10",
+      "input": {
+        "agreedPrice": 300000,
+        "handoverType": "HUB",
+        "decision": "REFUND_BUYER",
+        "penalizedParty": "HUB"
+      },
+      "expected": {
+        "platformFee": 15000,
+        "vat": 1200,
+        "totalAmount": 316200,
+        "buyerRefund": 316200,
+        "sellerReceive": 0,
+        "platformKeep": 0,
+        "hubShare": 0,
+        "hubStorageFee": 0,
+        "hubLiabilityClaimMax": 300000,
+        "grossFeeAndVat": 0,
+        "creditDelta": {
+          "buyer": 0,
+          "seller": 0
+        }
+      }
+    },
+    {
+      "id": "TV-11",
+      "category": "EDGE_CASE",
+      "name": "Làm tròn xuống VAT, phí sàn và phần chia Hub trên giá lẻ",
+      "source": "Mục 5.2.3, QT03, QT17",
+      "x-decision": "D-04, D-07",
+      "input": {
+        "agreedPrice": 123456,
+        "handoverType": "HUB",
+        "outcome": "COMPLETED"
+      },
+      "expected": {
+        "platformFee": 6172,
+        "vat": 493,
+        "totalAmount": 130121,
+        "buyerRefund": 0,
+        "sellerReceive": 123456,
+        "hubShare": 2468,
+        "platformKeep": 4197,
+        "hubStorageFee": 0,
+        "grossFeeAndVat": 6665,
+        "creditDelta": {
+          "buyer": 5,
+          "seller": 5
+        }
+      }
+    },
+    {
+      "id": "TV-12",
+      "category": "EDGE_CASE",
+      "name": "Phí lưu kho chạm trần 20% giá hàng (100.000 VNĐ -> trần 20.000 thay vì 30.000) và người bán không thu hồi",
+      "source": "QT09, Bảng 2.4 dòng 5–6",
+      "x-decision": "D-08, D-09",
+      "input": {
+        "agreedPrice": 100000,
+        "handoverType": "HUB",
+        "overdueDays": 3,
+        "sellerPickedUpReturn": false,
+        "outcome": "CANCELLED_RETURN_EXPIRED"
+      },
+      "expected": {
+        "platformFee": 5000,
+        "vat": 400,
+        "totalAmount": 105400,
+        "storageFee": 20000,
+        "buyerRefund": 80000,
+        "sellerReceive": 0,
+        "hubShare": 2000,
+        "platformKeep": 3400,
+        "hubStorageFee": 20000,
+        "grossFeeAndVat": 5400,
+        "creditDelta": {
+          "buyer": -20,
+          "seller": -20
+        }
+      }
+    },
+    {
+      "id": "TV-13",
+      "category": "EDGE_CASE",
+      "name": "Hoàn một phần với số tiền lẻ trên đơn giá lẻ",
+      "source": "QT16",
+      "x-decision": "D-07, D-09",
+      "input": {
+        "agreedPrice": 255001,
+        "handoverType": "HUB",
+        "decision": "PARTIAL_REFUND",
+        "refundAmount": 85000,
+        "penalizedParty": "SELLER"
+      },
+      "expected": {
+        "platformFee": 12750,
+        "vat": 1020,
+        "totalAmount": 268771,
+        "buyerRefund": 85000,
+        "sellerReceive": 170001,
+        "hubShare": 5100,
+        "platformKeep": 8670,
+        "hubStorageFee": 0,
+        "grossFeeAndVat": 13770,
+        "creditDelta": {
+          "buyer": 0,
+          "seller": -20
+        }
+      }
+    },
+    {
+      "id": "TV-14",
+      "category": "EDGE_CASE",
+      "name": "Webhook thanh toán gửi lặp 2 lần cùng transactionRef (Idempotency)",
+      "source": "Bảng 2.4 dòng 15, Bảng 3.7 (8c)",
+      "input": {
+        "orderStatusBefore": "PENDING_PAYMENT",
+        "orderTotalAmount": 316200,
+        "webhooks": [
+          { "paymentId": "PAY-0091", "status": "PAID", "amount": 316200, "transactionRef": "TXN-9823145" },
+          { "paymentId": "PAY-0091", "status": "PAID", "amount": 316200, "transactionRef": "TXN-9823145" }
+        ]
+      },
+      "expected": {
+        "firstAck": { "received": true },
+        "secondAck": { "received": true, "duplicate": true },
+        "orderStatusAfter": "ESCROWED",
+        "buyerAvailableBalanceDelta": 0,
+        "buyerHoldingBalanceDelta": 316200,
+        "walletTxCountCreated": 1
+      }
+    },
+    {
+      "id": "TV-15",
+      "category": "EDGE_CASE",
+      "name": "Webhook PAID đến sau khi đơn đã CANCELLED -> nạp vào số dư khả dụng của người mua",
+      "source": "Bảng 2.4 dòng 16, Bảng 3.7 (8d), Mục 5.2.3c",
+      "input": {
+        "orderStatusBefore": "CANCELLED",
+        "orderTotalAmount": 316200,
+        "webhook": { "paymentId": "PAY-0092", "status": "PAID", "amount": 316200, "transactionRef": "TXN-9823999" }
+      },
+      "expected": {
+        "ack": { "received": true, "credited": "WALLET" },
+        "orderStatusAfter": "CANCELLED",
+        "buyerAvailableBalanceDelta": 316200,
+        "buyerHoldingBalanceDelta": 0,
+        "walletTxType": "TOPUP",
+        "walletTxDirection": "CREDIT"
+      }
+    },
+    {
+      "id": "TV-16",
+      "category": "EDGE_CASE",
+      "name": "Webhook PAID nhưng sai số tiền (300.000 != 316.200) -> nạp vào số dư khả dụng, đơn giữ PENDING_PAYMENT",
+      "source": "Bảng 2.4 dòng 16, Bảng 3.7 (8d), Mục 5.2.3c",
+      "input": {
+        "orderStatusBefore": "PENDING_PAYMENT",
+        "orderTotalAmount": 316200,
+        "webhook": { "paymentId": "PAY-0093", "status": "PAID", "amount": 300000, "transactionRef": "TXN-9824001" }
+      },
+      "expected": {
+        "ack": { "received": true, "credited": "WALLET" },
+        "orderStatusAfter": "PENDING_PAYMENT",
+        "buyerAvailableBalanceDelta": 300000,
+        "buyerHoldingBalanceDelta": 0,
+        "walletTxType": "TOPUP",
+        "walletTxDirection": "CREDIT"
+      }
+    },
+    {
+      "id": "TV-17",
+      "category": "EDGE_CASE",
+      "name": "Khiếu nại lỗi ẩn quá 24h không đưa hàng về Hub -> đóng hồ sơ và giải ngân người bán",
+      "source": "Bảng 2.4 dòng 9, Bảng 3.21 (*), Bảng 4.6",
+      "x-decision": "D-02, D-09, D-12",
+      "input": {
+        "agreedPrice": 300000,
+        "handoverType": "HUB",
+        "disputeStatus": "AWAITING_RETURN",
+        "evidenceReturnExpired": true
+      },
+      "expected": {
+        "orderStatusAfter": "COMPLETED",
+        "buyerRefund": 0,
+        "sellerReceive": 300000,
+        "platformKeep": 10200,
+        "hubShare": 6000,
+        "hubStorageFee": 0,
+        "grossFeeAndVat": 16200,
+        "creditDelta": {
+          "buyer": 0,
+          "seller": 0
+        }
+      }
+    }
+  ]
+}

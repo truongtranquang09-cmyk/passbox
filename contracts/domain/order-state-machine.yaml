@@ -1,0 +1,386 @@
+# PassBox Domain State Machines
+# Sources: Bảng 4.3 (Từ điển thực thể), Mục 4.2.3 & Bảng 4.6 (Order State Machine),
+#          Bảng 2.4, Bảng 2.5 (QT05–QT16), Bảng 3.20–3.21 (UC20), Mục 5.2.4 (INVALID_TRANSITION)
+
+version: "0.1.0"
+invalidTransitionError:
+  httpStatus: 409
+  code: "INVALID_TRANSITION"
+  messagePattern: "{from} -> {to} không hợp lệ"
+
+orderStateMachine:
+  source: "Mục 4.2.3, Bảng 4.6 (10 trạng thái, 22 chuyển trạng thái + 1 chuyển trạng thái suy ra)"
+  states:
+    - PENDING_PAYMENT
+    - ESCROWED
+    - STORED
+    - INSPECTING
+    - HOLDING
+    - DISPUTED
+    - RETURNING
+    - COMPLETED
+    - REFUNDED
+    - CANCELLED
+  terminalStates:
+    - COMPLETED
+    - REFUNDED
+    - CANCELLED
+  transitions:
+    - id: ORD-T01
+      from: null
+      event: CREATE_ORDER
+      trigger: "POST /v1/orders (UC13)"
+      guard: "Offer.status == ACCEPTED && now <= Offer.orderDeadline && Listing chưa có Order đang xử lý && buyer.ekycStatus == VERIFIED && (handoverType == HUB ? Hub.status == ACTIVE && có StorageSlot FREE khớp sizeClass : buyer.creditScore >= 50 && seller.creditScore >= 50)"
+      action: "Tạo Order; tính agreedPrice + platformFee + vat = totalAmount; đặt paymentExpiresAt = now + 15m"
+      to: PENDING_PAYMENT
+
+    - id: ORD-T02
+      from: PENDING_PAYMENT
+      event: PAYMENT_SUCCEEDED
+      trigger: "POST /v1/orders/{id}/payments (WALLET) hoặc POST /v1/payments/webhook (PAID) hoặc TMR-02"
+      guard: "Chữ ký webhook hợp lệ (nếu QR) && now <= paymentExpiresAt && đủ số dư khả dụng (nếu WALLET) && số tiền khớp totalAmount"
+      action: "EscrowService.lockEscrow / payFromWallet: khóa totalAmount vào buyer.holdingBalance; Listing -> RESERVED; đặt sellerDeadline = now + 24h (HUB) hoặc + 48h (P2P); đẩy WS ORDER_ESCROWED"
+      to: ESCROWED
+
+    - id: ORD-T03
+      from: PENDING_PAYMENT
+      event: PAYMENT_EXPIRED
+      trigger: "TimerService UC23 (TMR-01)"
+      guard: "now > paymentExpiresAt"
+      action: "Hủy đơn; Listing -> OPEN (nếu chưa RESERVED bởi đơn khác); đẩy WS ORDER_CANCELLED"
+      to: CANCELLED
+
+    - id: ORD-T04
+      from: PENDING_PAYMENT
+      event: BUYER_CANCEL
+      trigger: "POST /v1/orders/{id}/cancel (UC13 3b)"
+      guard: "Actor là buyer của Order"
+      action: "Hủy đơn; Listing -> OPEN; đẩy WS ORDER_CANCELLED"
+      to: CANCELLED
+
+    - id: ORD-T05
+      from: ESCROWED
+      event: HUB_CHECKIN
+      trigger: "POST /v1/hub/orders/{id}/check-in (UC14)"
+      guard: "handoverType == HUB && now <= sellerDeadline && Hub khớp đơn && StorageSlot FREE khớp sizeClass && ngoại quan khớp mô tả"
+      action: "Chiếm StorageSlot (OCCUPIED); lưu Evidence CHECKIN_PHOTO; sinh sealCode & pickupCode; đặt buyerDeadline = now + 48h; đẩy WS PICKUP_READY"
+      to: STORED
+      x-decision: "D-03"
+
+    - id: ORD-T06
+      from: ESCROWED
+      event: HUB_REJECT_CHECKIN
+      trigger: "POST /v1/hub/orders/{id}/reject-checkin (UC14 4a, UC19)"
+      guard: "handoverType == HUB && ngoại quan/phụ kiện/Serial không khớp mô tả"
+      action: "Tạo Dispute (OPEN, itemAtHub = true vì hàng chưa giao buyer); lưu Evidence HUB_REPORT; giữ nguyên tiền ký quỹ; hàng do seller mang về; đẩy WS ORDER_DISPUTED"
+      to: DISPUTED
+      x-decision: "D-13"
+
+    - id: ORD-T07
+      from: ESCROWED
+      event: SELLER_SHIP_EXPIRED
+      trigger: "TimerService UC23 (TMR-05)"
+      guard: "handoverType == HUB && now > sellerDeadline"
+      action: "EscrowService.refundBuyer(orderId, totalAmount); CreditScoreService(seller, -20); Listing -> OPEN; đẩy WS ORDER_CANCELLED"
+      to: CANCELLED
+      x-decision: "D-03, D-23"
+
+    - id: ORD-T08
+      from: ESCROWED
+      event: P2P_QR_SCANNED
+      trigger: "POST /v1/orders/{id}/handover/scan (UC16)"
+      guard: "handoverType == P2P && qrToken hợp lệ và chưa sử dụng && now <= sellerDeadline && actor là buyer"
+      action: "Vô hiệu qrToken; EscrowService.releaseToSeller (UC17); CreditScoreService(+5 cả hai bên); Listing -> SOLD; mở Review; đẩy WS ORDER_COMPLETED"
+      to: COMPLETED
+
+    - id: ORD-T09
+      from: ESCROWED
+      event: P2P_HANDOVER_EXPIRED
+      trigger: "TimerService UC23 (TMR-06)"
+      guard: "handoverType == P2P && now > sellerDeadline"
+      action: "EscrowService.refundBuyer(orderId, totalAmount); creditDelta = 0; Listing -> OPEN; đẩy WS ORDER_CANCELLED"
+      to: CANCELLED
+      x-decision: "D-23"
+
+    - id: ORD-T10
+      from: STORED
+      event: HUB_VERIFY_PICKUP
+      trigger: "POST /v1/hub/pickups/verify (UC15)"
+      guard: "pickupCode khớp && now <= buyerDeadline"
+      action: "Giải phóng StorageSlot (FREE); phá tem; xuất hàng ra bàn kỹ thuật; đặt inspectionDeadline = now + 20m; đẩy WS ORDER_INSPECTING"
+      to: INSPECTING
+      x-decision: "D-14"
+
+    - id: ORD-T11
+      from: STORED
+      event: BUYER_PICKUP_EXPIRED
+      trigger: "TimerService UC23 (TMR-07)"
+      guard: "now > buyerDeadline"
+      action: "Đặt returnDeadline = now + 3 days; CreditScoreService(buyer, -20); thông báo seller thu hồi; đẩy WS ORDER_RETURNING"
+      to: RETURNING
+      x-decision: "D-03, D-08"
+
+    - id: ORD-T12
+      from: INSPECTING
+      event: BUYER_ACCEPT_NON_ELECTRONIC
+      trigger: "POST /v1/orders/{id}/accept hoặc TimerService TMR-08 (quá 20 phút)"
+      guard: "!Order.isElectronic() (không thuộc ELECTRONICS, COMPUTERS, PHONES)"
+      action: "EscrowService.releaseToSeller (UC17, chia 40% platformFee cho Hub); CreditScoreService(+5 cả hai bên); Listing -> SOLD; mở Review; đẩy WS ORDER_COMPLETED"
+      to: COMPLETED
+      x-decision: "D-14, D-20"
+
+    - id: ORD-T13
+      from: INSPECTING
+      event: BUYER_ACCEPT_ELECTRONIC
+      trigger: "POST /v1/orders/{id}/accept hoặc TimerService TMR-08 (quá 20 phút)"
+      guard: "Order.isElectronic() (ELECTRONICS, COMPUTERS, PHONES)"
+      action: "EscrowService.holdForWarranty: đặt holdUntil = now + 24h; giữ nguyên tiền; đẩy WS ORDER_HOLDING"
+      to: HOLDING
+      x-decision: "D-03, D-14, D-20"
+
+    - id: ORD-T14
+      from: INSPECTING
+      event: BUYER_REJECT
+      trigger: "POST /v1/orders/{id}/reject (UC15 5a, UC19)"
+      guard: "Actor là buyer && cung cấp reason"
+      action: "Tạo Dispute (OPEN, hàng ở lại Hub); lưu Evidence HUB_REPORT; giữ nguyên tiền ký quỹ; đẩy WS ORDER_DISPUTED"
+      to: DISPUTED
+
+    - id: ORD-T15
+      from: HOLDING
+      event: WARRANTY_EXPIRED
+      trigger: "TimerService UC23 (TMR-09)"
+      guard: "now > holdUntil && không có Dispute mở"
+      action: "EscrowService.releaseToSeller (UC17, chia Hub); CreditScoreService(+5 cả hai bên); Listing -> SOLD; mở Review; đẩy WS ORDER_COMPLETED"
+      to: COMPLETED
+
+    - id: ORD-T16
+      from: HOLDING
+      event: OPEN_HIDDEN_DEFECT_DISPUTE
+      trigger: "POST /v1/orders/{id}/disputes (UC18)"
+      guard: "Actor là buyer && now <= holdUntil && Order.isElectronic() && handoverType == HUB"
+      action: "Tạo Dispute (AWAITING_RETURN); đặt evidenceReturnDeadline = now + 24h; đóng băng tiền; đẩy WS ORDER_DISPUTED"
+      to: DISPUTED
+      x-decision: "D-02, D-12"
+
+    - id: ORD-T17
+      from: DISPUTED
+      event: EVIDENCE_RETURN_EXPIRED
+      trigger: "TimerService UC23 (TMR-10)"
+      guard: "Dispute.status == AWAITING_RETURN && now > evidenceReturnDeadline"
+      action: "Đóng Dispute (CLOSED); EscrowService.releaseToSeller (UC17, chia Hub); Listing -> SOLD; đẩy WS ORDER_COMPLETED"
+      to: COMPLETED
+      x-decision: "D-02, D-12"
+
+    - id: ORD-T18
+      from: DISPUTED
+      event: DISPUTE_RELEASE_SELLER
+      trigger: "POST /v1/admin/disputes/{id}/decision (khi APPEALED) hoặc TimerService TMR-12 (hết 48h kháng nghị)"
+      guard: "Dispute.decision == RELEASE_SELLER && (không còn quyền kháng nghị)"
+      action: "Đóng Dispute (CLOSED); EscrowService.releaseToSeller (chia Hub nếu giao qua Hub); CreditScoreService theo penalizedParty; Listing -> SOLD; đẩy WS ORDER_COMPLETED"
+      to: COMPLETED
+      x-decision: "D-09, D-11"
+
+    - id: ORD-T19
+      from: DISPUTED
+      event: DISPUTE_PARTIAL_REFUND
+      trigger: "POST /v1/admin/disputes/{id}/decision (khi APPEALED) hoặc TimerService TMR-12 (hết 48h kháng nghị)"
+      guard: "Dispute.decision == PARTIAL_REFUND && 0 < refundAmount < agreedPrice && (không còn quyền kháng nghị)"
+      action: "Đóng Dispute (CLOSED); EscrowService.refundBuyer(refundAmount) + release phần còn lại (agreedPrice - refundAmount) cho seller; giữ platformFee + vat (chia Hub); CreditScoreService theo phán quyết; Listing -> SOLD; đẩy WS ORDER_COMPLETED"
+      to: COMPLETED
+      x-decision: "D-09, D-11"
+
+    - id: ORD-T20
+      from: DISPUTED
+      event: DISPUTE_REFUND_BUYER
+      trigger: "POST /v1/admin/disputes/{id}/decision (khi APPEALED) hoặc TimerService TMR-12 (hết 48h kháng nghị)"
+      guard: "Dispute.decision == REFUND_BUYER && Dispute.status != AWAITING_RETURN (ITEM_NOT_AT_HUB nếu chưa trả hàng) && (không còn quyền kháng nghị)"
+      action: "Đóng Dispute (CLOSED); EscrowService.refundBuyer(totalAmount) (truy thu Hub tối đa agreedPrice nếu penalizedParty == HUB); CreditScoreService theo penalizedParty; Listing -> CLOSED/OPEN; đẩy WS ORDER_REFUNDED"
+      to: REFUNDED
+      x-decision: "D-10, D-11, D-13"
+
+    - id: ORD-T21
+      from: RETURNING
+      event: SELLER_RETURN_PICKUP
+      trigger: "POST /v1/hub/orders/{id}/return-to-seller (UC25)"
+      guard: "now <= returnDeadline && nhân viên Hub xác nhận trả hàng cho seller"
+      action: "Giải phóng StorageSlot (FREE); tính storageFee; EscrowService.settleReturn (trả storageFee + hubShare cho Hub, hoàn agreedPrice - storageFee cho buyer, giữ platformFee + vat); Listing -> OPEN; đẩy WS ORDER_CANCELLED"
+      to: CANCELLED
+      x-decision: "D-08, D-09, D-23"
+
+    - id: ORD-T22
+      from: RETURNING
+      event: RETURN_EXPIRED
+      trigger: "TimerService UC23 (TMR-11)"
+      guard: "now > returnDeadline"
+      action: "Dừng phí lưu kho (3 ngày); EscrowService.settleReturn; CreditScoreService(seller, -20); Admin liên hệ seller; Listing -> OPEN; đẩy WS ORDER_CANCELLED"
+      to: CANCELLED
+      x-decision: "D-08, D-09, D-23"
+
+    - id: ORD-T23
+      from: STORED
+      event: HUB_INCIDENT_REPORTED
+      trigger: "POST /v1/hub/orders/{id}/incident-report (UC19, Bảng 2.4 dòng 12)"
+      guard: "Hàng mất hoặc hỏng khi đang lưu kho tại Hub"
+      action: "Giải phóng StorageSlot (FREE); tạo Dispute (OPEN) với Evidence HUB_REPORT và penalizedParty gợi ý = HUB; giữ nguyên tiền để phân xử hoàn 100% và truy thu Hub; đẩy WS ORDER_DISPUTED"
+      to: DISPUTED
+      x-derived: true
+      x-decision: "D-10"
+
+offerStateMachine:
+  source: "Bảng 4.3 (Offer), QT05, Mục 4.2.1"
+  states: [PENDING, ACCEPTED, DECLINED, COUNTERED, EXPIRED]
+  terminalStates: [DECLINED, COUNTERED, EXPIRED]
+  transitions:
+    - from: null
+      event: CREATE_OFFER
+      guard: "Listing.status == OPEN && buyer.ekycStatus == VERIFIED && buyer != seller && buyerRoundCount < 3"
+      action: "Tạo Offer PENDING, expiresAt = now + 24h"
+      to: PENDING
+    - from: PENDING
+      event: RESPOND_ACCEPT
+      guard: "Actor == responderId && now <= expiresAt && Listing chưa có Offer ACCEPTED còn hạn"
+      action: "Đặt orderDeadline = now + 2h"
+      to: ACCEPTED
+    - from: PENDING
+      event: RESPOND_DECLINE
+      guard: "Actor == responderId && now <= expiresAt"
+      action: "Đóng Offer"
+      to: DECLINED
+    - from: PENDING
+      event: RESPOND_COUNTER
+      guard: "Actor == responderId && now <= expiresAt && responder chưa vượt quá 3 lượt đề xuất"
+      action: "Đóng Offer cũ thành COUNTERED; tạo Offer con PENDING với expiresAt = now + 24h và đảo proposerId/responderId"
+      to: COUNTERED
+    - from: PENDING
+      event: OFFER_EXPIRED
+      guard: "now > expiresAt"
+      action: "Đóng Offer"
+      to: EXPIRED
+    - from: ACCEPTED
+      event: ORDER_DEADLINE_EXPIRED
+      guard: "now > orderDeadline && chưa tạo Order"
+      action: "Hết hạn đặt hàng; mở lại quyền chấp nhận Offer khác"
+      to: EXPIRED
+
+disputeStateMachine:
+  source: "Bảng 4.3 (Dispute), Bảng 3.20–3.21 (UC20), Mục 5.2.3f"
+  states: [OPEN, AWAITING_RETURN, AWAITING_EVIDENCE, DECIDED, APPEALED, CLOSED]
+  terminalStates: [CLOSED]
+  transitions:
+    - from: null
+      event: OPEN_AT_HUB
+      guard: "Order từ ESCROWED (reject-checkin), STORED (mất/hỏng), hoặc INSPECTING (buyer reject)"
+      action: "Tạo Dispute kèm HUB_REPORT; Order -> DISPUTED"
+      to: OPEN
+    - from: null
+      event: OPEN_HIDDEN_DEFECT
+      guard: "Order đang HOLDING && handoverType == HUB && Order.isElectronic()"
+      action: "Tạo Dispute AWAITING_RETURN; Order.evidenceReturnDeadline = now + 24h; Order -> DISPUTED"
+      to: AWAITING_RETURN
+      x-decision: "D-02, D-12"
+    - from: AWAITING_RETURN
+      event: HUB_CONFIRM_RETURN_ITEM
+      guard: "now <= Order.evidenceReturnDeadline && HUB_STAFF gọi POST /hub/orders/{id}/incident-report"
+      action: "Lưu HUB_REPORT; xác nhận hàng đã nằm tại Hub"
+      to: OPEN
+      x-decision: "D-12"
+    - from: AWAITING_RETURN
+      event: RETURN_FOR_DISPUTE_EXPIRED
+      guard: "now > Order.evidenceReturnDeadline"
+      action: "Đóng hồ sơ; giải ngân seller (Order -> COMPLETED)"
+      to: CLOSED
+    - from: OPEN
+      event: REQUEST_EVIDENCE
+      guard: "Actor là ARBITRATOR hoặc ADMIN"
+      action: "Yêu cầu các bên bổ sung Evidence"
+      to: AWAITING_EVIDENCE
+      x-decision: "D-01"
+    - from: AWAITING_EVIDENCE
+      event: SUBMIT_EVIDENCE
+      guard: "Actor là buyer, seller hoặc HUB_STAFF của đơn"
+      action: "Lưu Evidence mới; sẵn sàng phân xử lại"
+      to: OPEN
+      x-derived: true
+    - from: [OPEN, AWAITING_EVIDENCE]
+      event: ARBITRATOR_DECIDE
+      guard: "Actor là ARBITRATOR hoặc ADMIN; nếu REFUND_BUYER phải thỏa điều kiện hàng tại Hub (D-13)"
+      action: "Lưu decision, refundAmount, penalizedParty, decidedAt; đặt appealUntil = now + 48h (chưa chuyển tiền)"
+      to: DECIDED
+      x-decision: "D-11, D-13"
+    - from: DECIDED
+      event: PARTY_APPEAL
+      guard: "Actor là buyer hoặc seller && now <= appealUntil"
+      action: "Lưu appealedBy, appealReason, appealedAt; chuyển trọng tài khác hoặc Admin"
+      to: APPEALED
+      x-decision: "D-11, D-15"
+    - from: DECIDED
+      event: APPEAL_WINDOW_EXPIRED
+      guard: "now > appealUntil"
+      action: "Thực thi phán quyết qua EscrowService + CreditScoreService; cập nhật Order sang COMPLETED hoặc REFUNDED"
+      to: CLOSED
+      x-decision: "D-11"
+    - from: APPEALED
+      event: FINAL_DECISION
+      guard: "Actor là ADMIN hoặc ARBITRATOR khác với decidedBy"
+      action: "Ghi phán quyết cuối cùng; thực thi ngay qua EscrowService + CreditScoreService; cập nhật Order sang COMPLETED hoặc REFUNDED"
+      to: CLOSED
+      x-decision: "D-11, D-15"
+
+paymentStateMachine:
+  source: "Bảng 4.3 (Payment), Bảng 2.4, Mục 5.2.3b–c"
+  states: [PENDING, PAID, EXPIRED, FAILED]
+  terminalStates: [PAID, EXPIRED, FAILED]
+  transitions:
+    - from: null
+      event: INITIATE_PAYMENT
+      guard: "Order ở PENDING_PAYMENT && now <= paymentExpiresAt (hoặc TOPUP hợp lệ)"
+      action: "Tạo Payment PENDING (QR hoặc WALLET)"
+      to: PENDING
+    - from: PENDING
+      event: PAYMENT_CONFIRMED
+      guard: "WALLET đủ số dư hoặc Webhook/queryStatus trả PAID"
+      action: "Cập nhật transactionRef; nếu đơn còn PENDING_PAYMENT và đúng số tiền -> lockEscrow; nếu đơn hủy/sai tiền -> creditUnmatchedPayment"
+      to: PAID
+    - from: PENDING
+      event: PAYMENT_TIMEOUT
+      guard: "now > expiresAt"
+      action: "Đánh dấu hết hạn"
+      to: EXPIRED
+    - from: PENDING
+      event: PAYMENT_GATEWAY_FAILED
+      guard: "Cổng thanh toán trả thất bại"
+      action: "Cho phép người mua thử tạo Payment mới nếu đơn còn hạn 15 phút"
+      to: FAILED
+
+listingStateMachine:
+  source: "Bảng 4.3 (Listing), QT07, Bảng 4.6"
+  states: [OPEN, RESERVED, SOLD, CLOSED]
+  terminalStates: [SOLD, CLOSED]
+  transitions:
+    - from: null
+      event: CREATE_LISTING
+      guard: "seller.ekycStatus == VERIFIED && QT02 đầy đủ && (seller.creditScore >= 50 || price <= 1000000)"
+      action: "Hiển thị tin theo vị trí PostGIS"
+      to: OPEN
+    - from: OPEN
+      event: RESERVE_LISTING
+      guard: "Order chuyển ESCROWED (lockEscrow / payFromWallet)"
+      action: "Khóa tin không cho tạo thêm đơn mới"
+      to: RESERVED
+    - from: OPEN
+      event: CLOSE_LISTING
+      guard: "Actor là seller && không có Order đang xử lý"
+      action: "Đóng tin bán (DELETE /listings/{id})"
+      to: CLOSED
+    - from: RESERVED
+      event: COMPLETE_SALE
+      guard: "Order chuyển COMPLETED"
+      action: "Đánh dấu đã bán"
+      to: SOLD
+    - from: RESERVED
+      event: REOPEN_LISTING
+      guard: "Order chuyển CANCELLED hoặc REFUNDED (hủy trước khi giao hoặc thu hồi về)"
+      action: "Mở bán lại tin"
+      to: OPEN
+      x-decision: "D-23"

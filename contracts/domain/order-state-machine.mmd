@@ -1,0 +1,35 @@
+stateDiagram-v2
+    [*] --> PENDING_PAYMENT: "ORD-T01: Buyer places order (15m TTL)"
+
+    PENDING_PAYMENT --> ESCROWED: "ORD-T02: Webhook PAID or Wallet pay"
+    PENDING_PAYMENT --> CANCELLED: "ORD-T03: Payment timeout >15m"
+    PENDING_PAYMENT --> CANCELLED: "ORD-T04: Buyer cancels"
+
+    ESCROWED --> STORED: "ORD-T05: Hub check-in <=24h"
+    ESCROWED --> DISPUTED: "ORD-T06: Hub rejects check-in"
+    ESCROWED --> CANCELLED: "ORD-T07: Hub seller timeout >24h (-20 seller)"
+    ESCROWED --> COMPLETED: "ORD-T08: P2P one-time QR scanned"
+    ESCROWED --> CANCELLED: "ORD-T09: P2P handover timeout >48h"
+
+    STORED --> INSPECTING: "ORD-T10: Buyer pickup verified <=48h"
+    STORED --> RETURNING: "ORD-T11: Buyer pickup timeout >48h (-20 buyer)"
+    STORED --> DISPUTED: "ORD-T23: Hub incident report (lost/damaged)"
+
+    INSPECTING --> COMPLETED: "ORD-T12: Accept or 20m timeout (non-electronic)"
+    INSPECTING --> HOLDING: "ORD-T13: Accept or 20m timeout (electronic)"
+    INSPECTING --> DISPUTED: "ORD-T14: Buyer rejects item at Hub"
+
+    HOLDING --> COMPLETED: "ORD-T15: 24h warranty expired"
+    HOLDING --> DISPUTED: "ORD-T16: Hidden defect claim <=24h"
+
+    DISPUTED --> COMPLETED: "ORD-T17: Hidden defect return >24h"
+    DISPUTED --> COMPLETED: "ORD-T18: Decision RELEASE_SELLER"
+    DISPUTED --> COMPLETED: "ORD-T19: Decision PARTIAL_REFUND"
+    DISPUTED --> REFUNDED: "ORD-T20: Decision REFUND_BUYER"
+
+    RETURNING --> CANCELLED: "ORD-T21: Seller reclaims <=3d (UC25)"
+    RETURNING --> CANCELLED: "ORD-T22: Return deadline >3d (-20 seller)"
+
+    COMPLETED --> [*]
+    REFUNDED --> [*]
+    CANCELLED --> [*]

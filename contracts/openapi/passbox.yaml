@@ -1,0 +1,3397 @@
+openapi: 3.1.0
+info:
+  title: PassBox Urban C2C Escrow & Hub API
+  version: 0.1.0
+  description: |
+    Contract API REST cho hệ thống sang nhượng đồ cũ đô thị qua ví ký quỹ và điểm ký gửi (PassBox).
+    Nguồn đặc tả: Bảng 5.4, Bảng 5.5, Mục 5.2.3, Bảng 5.6 trong docs/PassBox_Analysis_Design.md.
+    Quy ước:
+    - Tiền tệ: số nguyên VNĐ (int64).
+    - Thời gian: ISO 8601 UTC (date-time).
+    - JSON: camelCase; Enum: UPPER_SNAKE_CASE.
+    - Thông báo WebSocket STOMP xem thêm tại contracts/asyncapi/ws-orders.yaml.
+  contact:
+    name: PassBox Architecture Team
+  license:
+    name: MIT
+
+servers:
+  - url: /v1
+    description: Relative API base path (local & reverse proxy)
+  - url: https://api.passbox.example/v1
+    description: Production reference base URL (Bảng 5.4)
+
+tags:
+  - name: Identity, Wallet & Policy
+    description: Phân hệ 1 - Định danh eKYC, ví ký quỹ hai số dư, nạp/rút và chính sách phí/VAT/điểm (FR01–FR04, UC01–UC04)
+  - name: Listings & Requests
+    description: Phân hệ 2 - Tin đăng bán, tìm kiếm theo bán kính PostGIS, tin tìm mua, chào giá và trao đổi bù trừ (FR05–FR08, UC05–UC09)
+  - name: Partners & Hub Network
+    description: Phân hệ 3 - Đăng ký Trạm Hub, thẩm định phê duyệt, quản lý nhân sự vận hành (FR09–FR10, FR21, UC10–UC11, UC26)
+  - name: Negotiation & Escrow
+    description: Phân hệ 4 - Thương lượng giá (Offer), đặt hàng, thanh toán ký quỹ và webhook cổng thanh toán (FR11–FR12, UC12–UC13, UC22)
+  - name: Urban Handover
+    description: Phân hệ 5 - Check-in/check-out tại Hub, thử hàng 15+5 phút, bàn giao P2P QR, thu hồi hàng quá hạn (FR13–FR16, FR22, UC14–UC17, UC25)
+  - name: Disputes & Reviews
+    description: Phân hệ 6 - Khiếu nại, biên bản sự cố, phân xử trọng tài, kháng nghị và đánh giá hai chiều (FR18–FR20, UC18–UC21)
+
+security:
+  - BearerAuth: []
+
+paths:
+  /auth/register:
+    post:
+      operationId: register
+      summary: Đăng ký tài khoản người dùng
+      tags: [Identity, Wallet & Policy]
+      security: []
+      x-roles: [PUBLIC]
+      x-use-cases: [UC01]
+      x-functional-requirements: [FR01]
+      x-decision: D-19
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Tạo tài khoản thành công (ekycStatus = UNVERIFIED, creditScore = 80)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '409':
+          $ref: '#/components/responses/DuplicateError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /auth/login:
+    post:
+      operationId: login
+      summary: Đăng nhập lấy JWT access token và refresh token
+      tags: [Identity, Wallet & Policy]
+      security: []
+      x-roles: [PUBLIC]
+      x-use-cases: [UC01]
+      x-functional-requirements: [FR01]
+      x-decision: D-06
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Đăng nhập thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /auth/refresh:
+    post:
+      operationId: refreshToken
+      summary: Cấp lại JWT access token từ refresh token (7 ngày)
+      tags: [Identity, Wallet & Policy]
+      security: []
+      x-roles: [PUBLIC]
+      x-use-cases: [UC01]
+      x-functional-requirements: [FR01]
+      x-decision: D-06
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshTokenRequest'
+      responses:
+        '200':
+          description: Cấp mới access token thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /kyc/verify:
+    post:
+      operationId: verifyKyc
+      summary: Đối chiếu CCCD và số điện thoại qua eKYC Service
+      tags: [Identity, Wallet & Policy]
+      x-roles: [USER, PARTNER]
+      x-use-cases: [UC01]
+      x-functional-requirements: [FR01]
+      x-decision: D-19
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KycVerifyRequest'
+      responses:
+        '200':
+          description: Kết quả xác thực eKYC
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '502':
+          $ref: '#/components/responses/GatewayError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /wallet:
+    get:
+      operationId: getWallet
+      summary: Xem số dư khả dụng và số dư tạm giữ của ví
+      tags: [Identity, Wallet & Policy]
+      x-roles: [USER, PARTNER]
+      x-use-cases: [UC02]
+      x-functional-requirements: [FR02]
+      x-decision: D-17
+      responses:
+        '200':
+          description: Thông tin ví người dùng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletSummary'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /wallet/topups:
+    post:
+      operationId: createWalletTopup
+      summary: Tạo lệnh nạp tiền vào ví qua VietQR
+      tags: [Identity, Wallet & Policy]
+      x-roles: [USER]
+      x-use-cases: [UC02, UC22]
+      x-functional-requirements: [FR02]
+      x-decision: D-17, D-19
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TopupRequest'
+      responses:
+        '201':
+          description: Đã tạo lệnh nạp VietQR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentInitResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/KycOrForbiddenError'
+        '502':
+          $ref: '#/components/responses/GatewayError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /wallet/withdrawals:
+    post:
+      operationId: createWalletWithdrawal
+      summary: Rút số dư khả dụng về tài khoản ngân hàng
+      tags: [Identity, Wallet & Policy]
+      x-roles: [USER, PARTNER]
+      x-use-cases: [UC03, UC22]
+      x-functional-requirements: [FR02]
+      x-decision: D-17, D-19
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WithdrawRequest'
+      responses:
+        '200':
+          description: Yêu cầu rút tiền thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletTransactionItem'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/KycOrForbiddenError'
+        '422':
+          $ref: '#/components/responses/InsufficientBalanceError'
+        '502':
+          $ref: '#/components/responses/GatewayError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /wallet/transactions:
+    get:
+      operationId: listWalletTransactions
+      summary: Lịch sử biến động số dư ví (phân trang)
+      tags: [Identity, Wallet & Policy]
+      x-roles: [USER, PARTNER]
+      x-use-cases: [UC02]
+      x-functional-requirements: [FR02]
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+      responses:
+        '200':
+          description: Danh sách giao dịch ví
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletTransactionPage'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/policies:
+    get:
+      operationId: getPolicies
+      summary: Xem chính sách phí sàn, VAT, phí lưu kho, chia Hub và ngưỡng điểm hiện hành
+      tags: [Identity, Wallet & Policy]
+      x-roles: [ADMIN]
+      x-use-cases: [UC04]
+      x-functional-requirements: [FR03, FR04]
+      responses:
+        '200':
+          description: Chính sách đang hiệu lực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeePolicyDto'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    put:
+      operationId: updatePolicies
+      summary: Cập nhật chính sách phí sàn, VAT, phí lưu kho, chia Hub và ngưỡng điểm
+      tags: [Identity, Wallet & Policy]
+      x-roles: [ADMIN]
+      x-use-cases: [UC04]
+      x-functional-requirements: [FR03, FR04]
+      x-decision: D-04
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateFeePolicyRequest'
+      responses:
+        '200':
+          description: Chính sách mới đã lưu và có hiệu lực cho đơn tạo sau thời điểm lưu
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeePolicyDto'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /listings:
+    post:
+      operationId: createListing
+      summary: Đăng tin bán sản phẩm (yêu cầu eKYC; <50 điểm cấm giá >1.000.000 VNĐ)
+      tags: [Listings & Requests]
+      x-roles: [USER]
+      x-use-cases: [UC05]
+      x-functional-requirements: [FR05]
+      x-decision: D-19, D-20
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateListingRequest'
+      responses:
+        '201':
+          description: Đăng tin bán thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingDto'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/KycOrForbiddenError'
+        '422':
+          $ref: '#/components/responses/HighValueRestrictedError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    get:
+      operationId: searchListings
+      summary: Tìm kiếm tin bán theo bán kính (mặc định 3 km, tối đa 5 km)
+      tags: [Listings & Requests]
+      security: []
+      x-roles: [PUBLIC, USER]
+      x-use-cases: [UC06]
+      x-functional-requirements: [FR06]
+      x-decision: D-22
+      parameters:
+        - name: lat
+          in: query
+          required: true
+          schema:
+            type: number
+            format: double
+            minimum: -90
+            maximum: 90
+        - name: lng
+          in: query
+          required: true
+          schema:
+            type: number
+            format: double
+            minimum: -180
+            maximum: 180
+        - name: radiusKm
+          in: query
+          required: false
+          schema:
+            type: number
+            format: double
+            default: 3
+            minimum: 0.1
+            maximum: 5
+        - name: category
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/ListingCategory'
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+      responses:
+        '200':
+          description: Kết quả tìm kiếm tin đăng theo vị trí
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingPage'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /listings/{id}:
+    get:
+      operationId: getListing
+      summary: Xem chi tiết tin đăng bán
+      tags: [Listings & Requests]
+      security: []
+      x-roles: [PUBLIC, USER]
+      x-use-cases: [UC06]
+      x-functional-requirements: [FR06]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Chi tiết tin đăng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingDto'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    put:
+      operationId: updateListing
+      summary: Sửa tin đăng khi chưa có đơn đang xử lý
+      tags: [Listings & Requests]
+      x-roles: [USER]
+      x-use-cases: [UC05]
+      x-functional-requirements: [FR05]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateListingRequest'
+      responses:
+        '200':
+          description: Cập nhật tin đăng thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingDto'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ListingReservedError'
+        '422':
+          $ref: '#/components/responses/HighValueRestrictedError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      operationId: closeListing
+      summary: Đóng tin đăng bán khi chưa có đơn đang xử lý
+      tags: [Listings & Requests]
+      x-roles: [USER]
+      x-use-cases: [UC05]
+      x-functional-requirements: [FR05]
+      x-decision: D-20
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Đã đóng tin đăng (status = CLOSED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingDto'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ListingReservedError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /wanted-requests:
+    post:
+      operationId: createWantedRequest
+      summary: Đăng tin tìm mua kèm ngân sách
+      tags: [Listings & Requests]
+      x-roles: [USER]
+      x-use-cases: [UC07]
+      x-functional-requirements: [FR07]
+      x-decision: D-19
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateWantedRequestDto'
+      responses:
+        '201':
+          description: Tạo tin tìm mua thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WantedRequestDto'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/KycOrForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /wanted-requests/{id}/quotes:
+    post:
+      operationId: quoteWantedRequest
+      summary: Người bán chào giá cho tin tìm mua kèm listingId của mình
+      tags: [Listings & Requests]
+      x-roles: [USER]
+      x-use-cases: [UC08]
+      x-functional-requirements: [FR07]
+      x-decision: D-16
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuoteWantedRequest'
+      responses:
+        '201':
+          description: Tạo Offer chào giá thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OfferDto'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/KycOrForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/InvalidTransitionError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /swaps:
+    post:
+      operationId: createSwapRequest
+      summary: Đề nghị trao đổi bù trừ chênh lệch (Could - phase 2 chi tiết hóa)
+      tags: [Listings & Requests]
+      x-roles: [USER]
+      x-use-cases: [UC09]
+      x-functional-requirements: [FR08]
+      x-priority: COULD
+      x-decision: D-18
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSwapRequest'
+      responses:
+        '201':
+          description: Tạo đề nghị trao đổi thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SwapRequestDto'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/KycOrForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /hubs:
+    get:
+      operationId: listHubs
+      summary: Danh sách Trạm Hub đã duyệt gần vị trí (còn ngăn phù hợp nếu lọc sizeClass)
+      tags: [Partners & Hub Network]
+      security: []
+      x-roles: [PUBLIC, USER]
+      x-use-cases: [UC06, UC13]
+      x-functional-requirements: [FR06, FR10]
+      parameters:
+        - name: lat
+          in: query
+          required: true
+          schema:
+            type: number
+            format: double
+        - name: lng
+          in: query
+          required: true
+          schema:
+            type: number
+            format: double
+        - name: radiusKm
+          in: query
+          required: false
+          schema:
+            type: number
+            format: double
+            default: 3
+            maximum: 5
+        - name: sizeClass
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/ListingSize'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+      responses:
+        '200':
+          description: Danh sách Hub gần vị trí
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HubPage'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /hub-applications:
+    post:
+      operationId: submitHubApplication
+      summary: Đối tác nộp hồ sơ đăng ký Trạm Hub
+      tags: [Partners & Hub Network]
+      x-roles: [PARTNER]
+      x-use-cases: [UC10]
+      x-functional-requirements: [FR09]
+      x-decision: D-21
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HubApplicationRequest'
+      responses:
+        '201':
+          description: Hồ sơ Trạm Hub đã gửi chờ Admin thẩm định
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HubApplicationDto'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/hub-applications:
+    get:
+      operationId: listHubApplications
+      summary: Danh sách hồ sơ đăng ký Trạm Hub theo trạng thái
+      tags: [Partners & Hub Network]
+      x-roles: [ADMIN]
+      x-use-cases: [UC11]
+      x-functional-requirements: [FR10]
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/ApprovalStatus'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+      responses:
+        '200':
+          description: Danh sách hồ sơ Hub
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HubApplicationPage'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/hub-applications/{id}/decision:
+    post:
+      operationId: decideHubApplication
+      summary: Admin phê duyệt hoặc từ chối hồ sơ Trạm Hub (tạo Hub & StorageSlot nếu duyệt)
+      tags: [Partners & Hub Network]
+      x-roles: [ADMIN]
+      x-use-cases: [UC11]
+      x-functional-requirements: [FR10]
+      x-decision: D-21
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HubApplicationDecisionRequest'
+      responses:
+        '200':
+          description: Đã xử lý hồ sơ Trạm Hub
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HubApplicationDto'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/InvalidTransitionError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /partner/hubs/{id}/staff:
+    post:
+      operationId: createHubStaff
+      summary: Đối tác tạo tài khoản nhân viên Trạm Hub
+      tags: [Partners & Hub Network]
+      x-roles: [PARTNER]
+      x-use-cases: [UC26]
+      x-functional-requirements: [FR21]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateStaffRequest'
+      responses:
+        '201':
+          description: Tạo tài khoản nhân viên Hub thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/DuplicateError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      operationId: deactivateHubStaff
+      summary: Đối tác khóa tài khoản nhân viên Trạm Hub
+      tags: [Partners & Hub Network]
+      x-roles: [PARTNER]
+      x-use-cases: [UC26]
+      x-functional-requirements: [FR21]
+      x-decision: D-20
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - name: userId
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Đã khóa tài khoản nhân viên Hub
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/arbitrators:
+    post:
+      operationId: createArbitrator
+      summary: Admin tạo tài khoản Trọng tài viên
+      tags: [Partners & Hub Network]
+      x-roles: [ADMIN]
+      x-use-cases: [UC26]
+      x-functional-requirements: [FR21]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateStaffRequest'
+      responses:
+        '201':
+          description: Tạo tài khoản trọng tài thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/DuplicateError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      operationId: deactivateArbitrator
+      summary: Admin khóa tài khoản Trọng tài viên
+      tags: [Partners & Hub Network]
+      x-roles: [ADMIN]
+      x-use-cases: [UC26]
+      x-functional-requirements: [FR21]
+      x-decision: D-20
+      parameters:
+        - name: userId
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Đã khóa tài khoản trọng tài
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /listings/{id}/offers:
+    post:
+      operationId: createOffer
+      summary: Người mua gửi đề xuất giá (hiệu lực 24h, tối đa 3 lượt mỗi bên)
+      tags: [Negotiation & Escrow]
+      x-roles: [USER]
+      x-use-cases: [UC12]
+      x-functional-requirements: [FR11]
+      x-decision: D-16
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOfferRequest'
+      responses:
+        '201':
+          description: Tạo đề xuất giá thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OfferDto'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/KycOrForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ListingReservedError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /offers/{id}/respond:
+    post:
+      operationId: respondToOffer
+      summary: Bên nhận phản hồi đề xuất giá (ACCEPT, DECLINE, COUNTER)
+      tags: [Negotiation & Escrow]
+      x-roles: [USER]
+      x-use-cases: [UC12]
+      x-functional-requirements: [FR11]
+      x-decision: D-16
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RespondOfferRequest'
+      responses:
+        '200':
+          description: Đã phản hồi Offer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OfferDto'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/OfferConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /orders:
+    post:
+      operationId: createOrder
+      summary: Tạo đơn hàng từ Offer đã chấp nhận (tính giá + phí 5% + VAT, hạn thanh toán 15 phút)
+      tags: [Negotiation & Escrow]
+      x-roles: [USER]
+      x-use-cases: [UC13]
+      x-functional-requirements: [FR12]
+      x-decision: D-04, D-07, D-22
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOrderRequest'
+            example:
+              offerId: OFR-0031
+              handoverType: HUB
+              hubId: HUB-0007
+      responses:
+        '201':
+          description: Tạo đơn PENDING_PAYMENT thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateOrderResponse'
+              example:
+                orderId: ORD-20260101-0042
+                status: PENDING_PAYMENT
+                agreedPrice: 300000
+                platformFee: 15000
+                vat: 1200
+                totalAmount: 316200
+                paymentExpiresAt: '2026-01-01T05:15:00Z'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/KycOrForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          description: Tin đã có đơn khác hoặc Offer đã quá hạn đặt hàng hoặc trùng Idempotency-Key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                listingReserved:
+                  value:
+                    code: LISTING_RESERVED
+                    message: Tin đã có đơn khác
+                offerExpired:
+                  value:
+                    code: OFFER_EXPIRED
+                    message: Offer đã quá hạn đặt hàng
+        '422':
+          description: Một trong hai bên dưới 50 điểm nên không được giao P2P
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: P2P_NOT_ALLOWED
+                message: Một bên dưới 50 điểm không được giao P2P
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /orders/{id}:
+    get:
+      operationId: getOrder
+      summary: Xem chi tiết đơn hàng, ba thành phần giá và các mốc thời hạn
+      tags: [Negotiation & Escrow]
+      x-roles: [USER, HUB_STAFF, ARBITRATOR, ADMIN]
+      x-use-cases: [UC13]
+      x-functional-requirements: [FR12]
+      x-decision: D-02, D-14
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Chi tiết đơn hàng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderDto'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /orders/{id}/payments:
+    post:
+      operationId: createOrderPayment
+      summary: Thanh toán ký quỹ đơn hàng bằng VietQR động hoặc số dư khả dụng của ví
+      tags: [Negotiation & Escrow]
+      x-roles: [USER]
+      x-use-cases: [UC13, UC22]
+      x-functional-requirements: [FR12]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderPaymentRequest'
+            examples:
+              qr:
+                value:
+                  method: QR
+              wallet:
+                value:
+                  method: WALLET
+      responses:
+        '200':
+          description: Thanh toán bằng ví thành công ngay lập tức
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentInitResponse'
+              example:
+                paymentId: PAY-0091
+                status: PAID
+                amount: 316200
+        '201':
+          description: Đã tạo mã VietQR động chờ quét thanh toán
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentInitResponse'
+              example:
+                paymentId: PAY-0091
+                status: PENDING
+                amount: 316200
+                qrContent: '00020101021238...'
+                expiresAt: '2026-01-01T05:15:00Z'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/DeadlineOrTransitionError'
+        '422':
+          $ref: '#/components/responses/InsufficientBalanceError'
+        '502':
+          $ref: '#/components/responses/GatewayError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /orders/{id}/cancel:
+    post:
+      operationId: cancelOrder
+      summary: Người mua hủy đơn khi đơn còn ở trạng thái PENDING_PAYMENT
+      tags: [Negotiation & Escrow]
+      x-roles: [USER]
+      x-use-cases: [UC13]
+      x-functional-requirements: [FR12]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Đơn đã hủy và tin đăng mở bán lại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderDto'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/InvalidTransitionError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /payments/webhook:
+    post:
+      operationId: handlePaymentWebhook
+      summary: Webhook cổng thanh toán báo kết quả giao dịch (idempotent, HMAC X-Signature)
+      tags: [Negotiation & Escrow]
+      security: []
+      x-roles: [GATEWAY]
+      x-use-cases: [UC22]
+      x-functional-requirements: [FR02, FR12]
+      parameters:
+        - $ref: '#/components/parameters/WebhookSignatureHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentWebhookPayload'
+            example:
+              paymentId: PAY-0091
+              status: PAID
+              amount: 316200
+              transactionRef: TXN-9823145
+      responses:
+        '200':
+          description: Đã xử lý webhook (thành công, gửi lặp, hoặc nạp ví khả dụng nếu đơn hủy/sai tiền)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookAckResponse'
+              examples:
+                success:
+                  value:
+                    received: true
+                duplicate:
+                  value:
+                    received: true
+                    duplicate: true
+                creditedWallet:
+                  value:
+                    received: true
+                    credited: WALLET
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          description: Sai chữ ký HMAC webhook
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: INVALID_SIGNATURE
+                message: Sai chữ ký
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /hub/orders/{id}/check-in:
+    post:
+      operationId: hubCheckIn
+      summary: Nhân viên Hub xác nhận kiểm tra ngoại quan, chụp ảnh, dán tem và nhập kho
+      tags: [Urban Handover]
+      x-roles: [HUB_STAFF]
+      x-use-cases: [UC14]
+      x-functional-requirements: [FR13]
+      x-decision: D-03
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HubCheckInRequest'
+            example:
+              hubId: HUB-0007
+              slotId: A-12
+              photos:
+                - checkin-001.jpg
+      responses:
+        '200':
+          description: Nhập kho thành công, đơn chuyển STORED và bắt đầu đếm 48h nhận hàng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HubCheckInResponse'
+              example:
+                orderId: ORD-20260101-0042
+                status: STORED
+                sealCode: SEAL-88213
+                pickupDeadline: '2026-01-03T08:00:00Z'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          description: Quá hạn 24h hoặc chuyển trạng thái không hợp lệ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                deadlinePassed:
+                  value:
+                    code: DEADLINE_PASSED
+                    message: Quá 24 giờ, đơn đã bị hủy
+                invalidTransition:
+                  value:
+                    code: INVALID_TRANSITION
+                    message: PENDING_PAYMENT -> STORED không hợp lệ
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /hub/orders/{id}/seal-label:
+    get:
+      operationId: getSealLabel
+      summary: Lấy dữ liệu tem niêm phong để in bằng máy in tem nhiệt qua trình duyệt
+      tags: [Urban Handover]
+      x-roles: [HUB_STAFF]
+      x-use-cases: [UC14]
+      x-functional-requirements: [FR13]
+      x-decision: D-20
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Thông tin tem niêm phong
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SealLabelResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /hub/orders/{id}/reject-checkin:
+    post:
+      operationId: hubRejectCheckIn
+      summary: Nhân viên Hub từ chối nhập kho do ngoại quan không khớp mô tả, lập biên bản chuyển trọng tài
+      tags: [Urban Handover]
+      x-roles: [HUB_STAFF]
+      x-use-cases: [UC14, UC19]
+      x-functional-requirements: [FR13, FR18]
+      x-decision: D-13
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HubRejectCheckInRequest'
+      responses:
+        '200':
+          description: Đã lập biên bản từ chối nhập kho và mở tranh chấp
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DisputeDto'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/InvalidTransitionError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /hub/pickups/verify:
+    post:
+      operationId: verifyHubPickup
+      summary: Nhân viên Hub xác thực mã nhận hàng của người mua, phá tem và xuất kho ra bàn thử
+      tags: [Urban Handover]
+      x-roles: [HUB_STAFF]
+      x-use-cases: [UC15]
+      x-functional-requirements: [FR14]
+      x-decision: D-14, D-20
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerifyPickupRequest'
+      responses:
+        '200':
+          description: Xác thực thành công, đơn chuyển INSPECTING (15p thử + 5p quyết định)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderDto'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/DeadlineOrTransitionError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /orders/{id}/accept:
+    post:
+      operationId: acceptOrder
+      summary: Người mua đồng ý nhận hàng sau khi kiểm tra (gọi UC17 giải ngân hoặc giữ 24h cho đồ điện tử)
+      tags: [Urban Handover]
+      x-roles: [USER]
+      x-use-cases: [UC15, UC17]
+      x-functional-requirements: [FR14, FR16]
+      x-decision: D-03
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Nghiệm thu thành công (HOLDING với đồ điện tử hoặc COMPLETED với danh mục khác)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcceptOrderResponse'
+              examples:
+                electronicHolding:
+                  value:
+                    orderId: ORD-20260101-0042
+                    status: HOLDING
+                    holdUntil: '2026-01-03T07:00:00Z'
+                nonElectronicCompleted:
+                  value:
+                    orderId: ORD-20260101-0042
+                    status: COMPLETED
+                    releasedAmount: 300000
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/InvalidTransitionError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /orders/{id}/reject:
+    post:
+      operationId: rejectOrder
+      summary: Người mua từ chối nhận hàng tại Hub do lỗi hoặc sai mô tả
+      tags: [Urban Handover]
+      x-roles: [USER]
+      x-use-cases: [UC15]
+      x-functional-requirements: [FR14, FR18]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectOrderRequest'
+      responses:
+        '200':
+          description: Đã từ chối nhận hàng và tạo hồ sơ tranh chấp DISPUTED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DisputeDto'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/InvalidTransitionError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /orders/{id}/handover/qr:
+    get:
+      operationId: getP2pHandoverQr
+      summary: Người bán lấy mã QR một lần để bàn giao P2P
+      tags: [Urban Handover]
+      x-roles: [USER]
+      x-use-cases: [UC16]
+      x-functional-requirements: [FR15]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Mã QR một lần bàn giao P2P
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/P2pQrResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/InvalidTransitionError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /orders/{id}/handover/scan:
+    post:
+      operationId: scanP2pHandoverQr
+      summary: Người mua quét mã QR một lần để xác nhận bàn giao P2P và giải ngân ngay (UC17)
+      tags: [Urban Handover]
+      x-roles: [USER]
+      x-use-cases: [UC16, UC17]
+      x-functional-requirements: [FR15, FR16]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScanP2pQrRequest'
+      responses:
+        '200':
+          description: Quét QR thành công, giải ngân ngay cho người bán (COMPLETED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderDto'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/DeadlineOrTransitionError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /hub/orders/{id}/return-to-seller:
+    post:
+      operationId: returnOrderToSeller
+      summary: Nhân viên Hub xác nhận người bán đã thu hồi hàng quá hạn và tất toán phí lưu kho
+      tags: [Urban Handover]
+      x-roles: [HUB_STAFF]
+      x-use-cases: [UC25]
+      x-functional-requirements: [FR22]
+      x-decision: D-08, D-09
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Đã trả hàng cho người bán và tất toán tiền hoàn người mua
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderDto'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/InvalidTransitionError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /hub/orders/{id}/incident-report:
+    post:
+      operationId: createHubIncidentReport
+      summary: Nhân viên Hub lập biên bản sự cố (từ chối nhận, mất/hỏng khi lưu kho, hoặc xác nhận nhận lại hàng khiếu nại lỗi ẩn)
+      tags: [Disputes & Reviews]
+      x-roles: [HUB_STAFF]
+      x-use-cases: [UC19]
+      x-functional-requirements: [FR18]
+      x-decision: D-10, D-12
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HubIncidentReportRequest'
+      responses:
+        '200':
+          description: Đã lưu biên bản Hub và cập nhật hồ sơ tranh chấp
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DisputeDto'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/InvalidTransitionError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /orders/{id}/disputes:
+    post:
+      operationId: createDispute
+      summary: Người mua gửi khiếu nại lỗi ẩn trong thời gian bảo đảm 24h (đồ điện tử qua Hub)
+      tags: [Disputes & Reviews]
+      x-roles: [USER]
+      x-use-cases: [UC18]
+      x-functional-requirements: [FR18]
+      x-decision: D-02, D-12
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateDisputeRequest'
+      responses:
+        '201':
+          description: Tạo hồ sơ tranh chấp AWAITING_RETURN (hạn 24h đưa hàng về Hub)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DisputeDto'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/DeadlineOrTransitionError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /disputes/{id}/evidence:
+    post:
+      operationId: addDisputeEvidence
+      summary: Bổ sung bằng chứng (ảnh, video, biên bản) vào hồ sơ tranh chấp
+      tags: [Disputes & Reviews]
+      x-roles: [USER, HUB_STAFF]
+      x-use-cases: [UC18, UC20]
+      x-functional-requirements: [FR18, FR19]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddEvidenceRequest'
+      responses:
+        '201':
+          description: Đã đính kèm bằng chứng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvidenceDto'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/DisputeClosedError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/disputes:
+    get:
+      operationId: listDisputes
+      summary: Danh sách hồ sơ tranh chấp cho Trọng tài viên / Admin
+      tags: [Disputes & Reviews]
+      x-roles: [ARBITRATOR, ADMIN]
+      x-use-cases: [UC20]
+      x-functional-requirements: [FR19]
+      x-decision: D-15
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/DisputeStatus'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+      responses:
+        '200':
+          description: Danh sách hồ sơ tranh chấp
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DisputePage'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/disputes/{id}:
+    get:
+      operationId: getDispute
+      summary: Xem chi tiết hồ sơ tranh chấp và toàn bộ bằng chứng
+      tags: [Disputes & Reviews]
+      x-roles: [ARBITRATOR, ADMIN]
+      x-use-cases: [UC20]
+      x-functional-requirements: [FR19]
+      x-decision: D-15
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Chi tiết hồ sơ tranh chấp
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DisputeDetailDto'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/disputes/{id}/request-evidence:
+    post:
+      operationId: requestDisputeEvidence
+      summary: Trọng tài viên yêu cầu hai bên bổ sung bằng chứng (chuyển AWAITING_EVIDENCE)
+      tags: [Disputes & Reviews]
+      x-roles: [ARBITRATOR, ADMIN]
+      x-use-cases: [UC20]
+      x-functional-requirements: [FR19]
+      x-decision: D-01, D-15
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestEvidenceDto'
+      responses:
+        '200':
+          description: Đã chuyển trạng thái AWAITING_EVIDENCE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DisputeDto'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/DisputeClosedError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/disputes/{id}/decision:
+    post:
+      operationId: decideDispute
+      summary: Trọng tài viên / Admin ra phán quyết tranh chấp hoặc phán quyết cuối sau kháng nghị
+      tags: [Disputes & Reviews]
+      x-roles: [ARBITRATOR, ADMIN]
+      x-use-cases: [UC20]
+      x-functional-requirements: [FR19]
+      x-decision: D-11, D-13, D-15
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DisputeDecisionRequest'
+            examples:
+              refundBuyer:
+                value:
+                  decision: REFUND_BUYER
+                  reason: Biên bản Hub xác nhận lỗi màn hình
+                  penalizedParty: SELLER
+              partialRefund:
+                value:
+                  decision: PARTIAL_REFUND
+                  refundAmount: 100000
+                  reason: Thiếu phụ kiện sạc so với mô tả
+                  penalizedParty: SELLER
+      responses:
+        '200':
+          description: Đã ghi nhận phán quyết (chờ 48h kháng nghị nếu lần đầu, hoặc thực thi ngay nếu sau kháng nghị)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DisputeDecisionResponse'
+              example:
+                disputeId: DSP-0012
+                status: DECIDED
+                appealUntil: '2026-01-06T05:00:00Z'
+                creditDelta: -50
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          description: Hồ sơ đã đóng hoặc chuyển trạng thái không hợp lệ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: DISPUTE_CLOSED
+                message: Hồ sơ đã được phán quyết
+        '422':
+          description: Chưa thể hoàn tiền vì hàng chưa trả về Hub
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: ITEM_NOT_AT_HUB
+                message: Chưa thể hoàn tiền vì hàng chưa ở Hub
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /disputes/{id}/appeal:
+    post:
+      operationId: appealDispute
+      summary: Người mua hoặc người bán kháng nghị phán quyết một lần trong vòng 48 giờ
+      tags: [Disputes & Reviews]
+      x-roles: [USER]
+      x-use-cases: [UC20]
+      x-functional-requirements: [FR19]
+      x-decision: D-11
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AppealDisputeRequest'
+      responses:
+        '200':
+          description: Đã tiếp nhận kháng nghị và hoãn thực thi tiền
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DisputeDto'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/DeadlineOrTransitionError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /orders/{id}/reviews:
+    post:
+      operationId: createReview
+      summary: Đánh giá hai chiều 1–5 sao sau khi đơn hàng COMPLETED
+      tags: [Disputes & Reviews]
+      x-roles: [USER]
+      x-use-cases: [UC21]
+      x-functional-requirements: [FR20]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateReviewRequest'
+      responses:
+        '201':
+          description: Đã lưu đánh giá
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewDto'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/InvalidTransitionError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    ResourceId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+    IdempotencyKeyHeader:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Khóa chống trùng lặp yêu cầu tạo đơn hoặc thanh toán
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 128
+    WebhookSignatureHeader:
+      name: X-Signature
+      in: header
+      required: true
+      description: Chữ ký HMAC-SHA256 dạng sha256=<hex>
+      schema:
+        type: string
+    PageParam:
+      name: page
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    SizeParam:
+      name: size
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+  responses:
+    ValidationError:
+      description: Dữ liệu đầu vào không hợp lệ
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: VALIDATION_ERROR
+            message: Dữ liệu đầu vào không hợp lệ
+    UnauthorizedError:
+      description: Thiếu hoặc sai token JWT
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: UNAUTHORIZED
+            message: Chưa xác thực hoặc token hết hạn
+    ForbiddenError:
+      description: Không đủ quyền thực hiện thao tác
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: FORBIDDEN
+            message: Không đủ quyền truy cập
+    KycOrForbiddenError:
+      description: Chưa xác thực eKYC hoặc không đủ quyền
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            kycRequired:
+              value:
+                code: KYC_REQUIRED
+                message: Cần xác thực eKYC trước khi thực hiện thao tác này
+            forbidden:
+              value:
+                code: FORBIDDEN
+                message: Không đủ quyền truy cập
+    NotFoundError:
+      description: Không tìm thấy tài nguyên
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: NOT_FOUND
+            message: Không tìm thấy bản ghi yêu cầu
+    DuplicateError:
+      description: Yêu cầu bị trùng lặp
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: DUPLICATE
+            message: Yêu cầu hoặc dữ liệu đã tồn tại
+    ListingReservedError:
+      description: Tin đăng đã được giữ chỗ bởi đơn hàng khác
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: LISTING_RESERVED
+            message: Tin đã có đơn khác
+    OfferConflictError:
+      description: Offer quá hạn hoặc chuyển trạng thái không hợp lệ
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            offerExpired:
+              value:
+                code: OFFER_EXPIRED
+                message: Offer đã hết hạn
+            invalidTransition:
+              value:
+                code: INVALID_TRANSITION
+                message: Offer không thể chuyển trạng thái
+    InvalidTransitionError:
+      description: Chuyển trạng thái không hợp lệ theo máy trạng thái
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: INVALID_TRANSITION
+            message: Chuyển trạng thái không hợp lệ
+    DeadlineOrTransitionError:
+      description: Đã quá hạn xử lý hoặc sai trạng thái
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            deadlinePassed:
+              value:
+                code: DEADLINE_PASSED
+                message: Đã quá thời hạn cho phép
+            invalidTransition:
+              value:
+                code: INVALID_TRANSITION
+                message: Chuyển trạng thái không hợp lệ
+    DisputeClosedError:
+      description: Hồ sơ tranh chấp đã đóng hoặc đã phán quyết
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: DISPUTE_CLOSED
+            message: Hồ sơ đã được phán quyết
+    HighValueRestrictedError:
+      description: Tài khoản dưới 50 điểm không được đăng bán trên 1.000.000 VNĐ
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: HIGH_VALUE_RESTRICTED
+            message: Tài khoản dưới 50 điểm không được đăng bán sản phẩm trên 1.000.000 VNĐ
+    InsufficientBalanceError:
+      description: Số dư khả dụng không đủ
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: INSUFFICIENT_BALANCE
+            message: Số dư khả dụng không đủ
+    GatewayError:
+      description: Lỗi hoặc quá thời gian kết nối cổng thanh toán / eKYC / bản đồ
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: GATEWAY_ERROR
+            message: Lỗi kết nối hệ thống đối tác ngoài
+    InternalError:
+      description: Lỗi hệ thống nội bộ
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: INTERNAL_ERROR
+            message: Lỗi hệ thống nội bộ
+
+  schemas:
+    UserRole:
+      type: string
+      enum: [USER, PARTNER, HUB_STAFF, ADMIN, ARBITRATOR]
+    EkycStatus:
+      type: string
+      enum: [UNVERIFIED, PENDING, VERIFIED, REJECTED]
+    WalletOwnerType:
+      type: string
+      enum: [USER, PLATFORM]
+    WalletTxType:
+      type: string
+      enum: [TOPUP, WITHDRAW, HOLD, RELEASE, REFUND, FEE, HUB_SHARE, STORAGE_FEE, PENALTY]
+    PaymentMethod:
+      type: string
+      enum: [QR, WALLET]
+    PaymentStatus:
+      type: string
+      enum: [PENDING, PAID, EXPIRED, FAILED]
+    ListingCategory:
+      type: string
+      enum: [ELECTRONICS, COMPUTERS, PHONES, HOME_APPLIANCES, FASHION, OTHER]
+    ListingSize:
+      type: string
+      enum: [S, M, L]
+    ListingStatus:
+      type: string
+      enum: [OPEN, RESERVED, SOLD, CLOSED]
+    WantedRequestStatus:
+      type: string
+      enum: [OPEN, FULFILLED, CLOSED]
+    OfferStatus:
+      type: string
+      enum: [PENDING, ACCEPTED, DECLINED, COUNTERED, EXPIRED]
+    OfferAction:
+      type: string
+      enum: [ACCEPT, DECLINE, COUNTER]
+    SwapRequestStatus:
+      type: string
+      enum: [PENDING, ACCEPTED, REJECTED, CANCELLED]
+    OrderStatus:
+      type: string
+      enum:
+        - PENDING_PAYMENT
+        - ESCROWED
+        - STORED
+        - INSPECTING
+        - HOLDING
+        - DISPUTED
+        - RETURNING
+        - COMPLETED
+        - REFUNDED
+        - CANCELLED
+    HandoverType:
+      type: string
+      enum: [HUB, P2P]
+    HubStatus:
+      type: string
+      enum: [ACTIVE, INACTIVE, SUSPENDED]
+    SlotStatus:
+      type: string
+      enum: [FREE, OCCUPIED]
+    ApprovalStatus:
+      type: string
+      enum: [PENDING, APPROVED, REJECTED]
+    DisputeStatus:
+      type: string
+      enum: [OPEN, AWAITING_RETURN, AWAITING_EVIDENCE, DECIDED, APPEALED, CLOSED]
+    DisputeDecision:
+      type: string
+      enum: [REFUND_BUYER, RELEASE_SELLER, PARTIAL_REFUND]
+    PenalizedParty:
+      type: string
+      enum: [SELLER, BUYER, HUB, NONE]
+    EvidenceType:
+      type: string
+      enum: [HUB_REPORT, CHECKIN_PHOTO, BUYER_VIDEO, CHAT_LOG, PHOTO]
+    ErrorCode:
+      type: string
+      enum:
+        - VALIDATION_ERROR
+        - UNAUTHORIZED
+        - INVALID_SIGNATURE
+        - FORBIDDEN
+        - KYC_REQUIRED
+        - NOT_FOUND
+        - LISTING_RESERVED
+        - OFFER_EXPIRED
+        - INVALID_TRANSITION
+        - DEADLINE_PASSED
+        - DUPLICATE
+        - DISPUTE_CLOSED
+        - P2P_NOT_ALLOWED
+        - HIGH_VALUE_RESTRICTED
+        - INSUFFICIENT_BALANCE
+        - ITEM_NOT_AT_HUB
+        - GATEWAY_ERROR
+        - INTERNAL_ERROR
+
+    ErrorResponse:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          $ref: '#/components/schemas/ErrorCode'
+        message:
+          type: string
+        details:
+          type: ["object", "array", "string", "null"]
+
+    LatLng:
+      type: object
+      required: [lat, lng]
+      properties:
+        lat:
+          type: number
+          format: double
+        lng:
+          type: number
+          format: double
+
+    RegisterRequest:
+      type: object
+      required: [fullName, phone, password]
+      properties:
+        fullName:
+          type: string
+          minLength: 2
+          maxLength: 255
+        phone:
+          type: string
+          pattern: '^0[0-9]{9,10}$'
+        password:
+          type: string
+          minLength: 8
+        role:
+          type: string
+          enum: [USER, PARTNER]
+          default: USER
+
+    LoginRequest:
+      type: object
+      required: [phone, password]
+      properties:
+        phone:
+          type: string
+        password:
+          type: string
+
+    RefreshTokenRequest:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken:
+          type: string
+
+    UserProfile:
+      type: object
+      required: [userId, fullName, phone, ekycStatus, role, creditScore, isActive]
+      properties:
+        userId:
+          type: string
+        fullName:
+          type: string
+        phone:
+          type: string
+        ekycStatus:
+          $ref: '#/components/schemas/EkycStatus'
+        role:
+          $ref: '#/components/schemas/UserRole'
+        hubId:
+          type: ["string", "null"]
+        creditScore:
+          type: integer
+        isActive:
+          type: boolean
+
+    AuthResponse:
+      type: object
+      required: [accessToken, refreshToken, tokenType, expiresInSeconds, user]
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        tokenType:
+          type: string
+          enum: [Bearer]
+        expiresInSeconds:
+          type: integer
+          example: 900
+        user:
+          $ref: '#/components/schemas/UserProfile'
+
+    KycVerifyRequest:
+      type: object
+      required: [cccdNumber, phone]
+      properties:
+        cccdNumber:
+          type: string
+          pattern: '^[0-9]{12}$'
+        phone:
+          type: string
+        frontImageUrl:
+          type: ["string", "null"]
+        selfieImageUrl:
+          type: ["string", "null"]
+
+    WalletSummary:
+      type: object
+      required: [walletId, ownerType, availableBalance, holdingBalance, updatedAt]
+      properties:
+        walletId:
+          type: string
+        ownerType:
+          $ref: '#/components/schemas/WalletOwnerType'
+        availableBalance:
+          type: integer
+          format: int64
+          minimum: 0
+        holdingBalance:
+          type: integer
+          format: int64
+          minimum: 0
+        updatedAt:
+          type: string
+          format: date-time
+
+    TopupRequest:
+      type: object
+      required: [amount]
+      properties:
+        amount:
+          type: integer
+          format: int64
+          minimum: 10000
+
+    WithdrawRequest:
+      type: object
+      required: [amount, bankCode, bankAccountNumber, bankAccountName]
+      properties:
+        amount:
+          type: integer
+          format: int64
+          minimum: 10000
+        bankCode:
+          type: string
+        bankAccountNumber:
+          type: string
+        bankAccountName:
+          type: string
+
+    WalletTransactionItem:
+      type: object
+      required: [txId, type, amount, direction, ref, createdAt]
+      properties:
+        txId:
+          type: string
+        type:
+          $ref: '#/components/schemas/WalletTxType'
+        amount:
+          type: integer
+          format: int64
+        direction:
+          type: string
+          enum: [CREDIT, DEBIT, HOLD_LOCK, HOLD_RELEASE]
+        ref:
+          type: string
+        note:
+          type: ["string", "null"]
+        createdAt:
+          type: string
+          format: date-time
+
+    WalletTransactionPage:
+      type: object
+      required: [items, page, size, totalElements, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/WalletTransactionItem'
+        page:
+          type: integer
+        size:
+          type: integer
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+
+    FeePolicyDto:
+      type: object
+      required:
+        - policyId
+        - feeRate
+        - vatRate
+        - hubShareRate
+        - storageFeePerDay
+        - storageFeeCapRate
+        - minScore
+        - highValueLimit
+        - validFrom
+      properties:
+        policyId:
+          type: string
+        feeRate:
+          type: number
+          format: double
+          example: 0.05
+        vatRate:
+          type: number
+          format: double
+          example: 0.08
+        hubShareRate:
+          type: number
+          format: double
+          example: 0.4
+        storageFeePerDay:
+          type: integer
+          format: int64
+          example: 10000
+        storageFeeCapRate:
+          type: number
+          format: double
+          example: 0.2
+        minScore:
+          type: integer
+          example: 50
+        highValueLimit:
+          type: integer
+          format: int64
+          example: 1000000
+        validFrom:
+          type: string
+          format: date-time
+
+    UpdateFeePolicyRequest:
+      type: object
+      required:
+        - feeRate
+        - vatRate
+        - hubShareRate
+        - storageFeePerDay
+        - storageFeeCapRate
+        - minScore
+        - highValueLimit
+      properties:
+        feeRate:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+        vatRate:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+        hubShareRate:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+        storageFeePerDay:
+          type: integer
+          format: int64
+          minimum: 0
+        storageFeeCapRate:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+        minScore:
+          type: integer
+          minimum: 0
+        highValueLimit:
+          type: integer
+          format: int64
+          minimum: 0
+
+    CreateListingRequest:
+      type: object
+      required: [category, title, price, wearPercent, accessories, sizeClass, videoUrl, location]
+      properties:
+        category:
+          $ref: '#/components/schemas/ListingCategory'
+        title:
+          type: string
+          minLength: 5
+          maxLength: 255
+        description:
+          type: ["string", "null"]
+        price:
+          type: integer
+          format: int64
+          minimum: 1000
+        wearPercent:
+          type: integer
+          minimum: 0
+          maximum: 100
+        serialOrImei:
+          type: ["string", "null"]
+        accessories:
+          type: string
+        sizeClass:
+          $ref: '#/components/schemas/ListingSize'
+        videoUrl:
+          type: string
+        imageUrls:
+          type: array
+          items:
+            type: string
+        location:
+          $ref: '#/components/schemas/LatLng'
+
+    UpdateListingRequest:
+      type: object
+      properties:
+        title:
+          type: string
+        description:
+          type: ["string", "null"]
+        price:
+          type: integer
+          format: int64
+          minimum: 1000
+        wearPercent:
+          type: integer
+          minimum: 0
+          maximum: 100
+        serialOrImei:
+          type: ["string", "null"]
+        accessories:
+          type: string
+        sizeClass:
+          $ref: '#/components/schemas/ListingSize'
+        videoUrl:
+          type: string
+        imageUrls:
+          type: array
+          items:
+            type: string
+
+    ListingDto:
+      type: object
+      required:
+        - listingId
+        - sellerId
+        - category
+        - title
+        - price
+        - wearPercent
+        - accessories
+        - sizeClass
+        - videoUrl
+        - location
+        - status
+        - createdAt
+      properties:
+        listingId:
+          type: string
+        sellerId:
+          type: string
+        category:
+          $ref: '#/components/schemas/ListingCategory'
+        title:
+          type: string
+        description:
+          type: ["string", "null"]
+        price:
+          type: integer
+          format: int64
+        wearPercent:
+          type: integer
+        serialOrImei:
+          type: ["string", "null"]
+        accessories:
+          type: string
+        sizeClass:
+          $ref: '#/components/schemas/ListingSize'
+        videoUrl:
+          type: string
+        imageUrls:
+          type: array
+          items:
+            type: string
+        location:
+          $ref: '#/components/schemas/LatLng'
+        distanceMeters:
+          type: ["number", "null"]
+          format: double
+        status:
+          $ref: '#/components/schemas/ListingStatus'
+        createdAt:
+          type: string
+          format: date-time
+
+    ListingPage:
+      type: object
+      required: [items, page, size, totalElements, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ListingDto'
+        page:
+          type: integer
+        size:
+          type: integer
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+
+    CreateWantedRequestDto:
+      type: object
+      required: [category, title, specs, budget]
+      properties:
+        category:
+          $ref: '#/components/schemas/ListingCategory'
+        title:
+          type: string
+        specs:
+          type: string
+        budget:
+          type: integer
+          format: int64
+          minimum: 1000
+        location:
+          oneOf:
+            - $ref: '#/components/schemas/LatLng'
+            - type: "null"
+
+    WantedRequestDto:
+      type: object
+      required: [requestId, buyerId, category, title, specs, budget, status, createdAt]
+      properties:
+        requestId:
+          type: string
+        buyerId:
+          type: string
+        category:
+          $ref: '#/components/schemas/ListingCategory'
+        title:
+          type: string
+        specs:
+          type: string
+        budget:
+          type: integer
+          format: int64
+        status:
+          $ref: '#/components/schemas/WantedRequestStatus'
+        createdAt:
+          type: string
+          format: date-time
+
+    QuoteWantedRequest:
+      type: object
+      required: [listingId, price]
+      properties:
+        listingId:
+          type: string
+        price:
+          type: integer
+          format: int64
+          minimum: 1000
+
+    CreateSwapRequest:
+      type: object
+      required: [offeredListingId, targetListingId, topUpAmount]
+      properties:
+        offeredListingId:
+          type: string
+        targetListingId:
+          type: string
+        topUpAmount:
+          type: integer
+          format: int64
+          minimum: 0
+
+    SwapRequestDto:
+      type: object
+      required: [swapId, proposerId, offeredListingId, targetListingId, topUpAmount, status, createdAt]
+      properties:
+        swapId:
+          type: string
+        proposerId:
+          type: string
+        offeredListingId:
+          type: string
+        targetListingId:
+          type: string
+        topUpAmount:
+          type: integer
+          format: int64
+        status:
+          $ref: '#/components/schemas/SwapRequestStatus'
+        createdAt:
+          type: string
+          format: date-time
+
+    HubDto:
+      type: object
+      required: [hubId, name, address, location, facilities, openingHours, totalSlots, freeSlots, status]
+      properties:
+        hubId:
+          type: string
+        name:
+          type: string
+        address:
+          type: string
+        location:
+          $ref: '#/components/schemas/LatLng'
+        facilities:
+          type: array
+          items:
+            type: string
+        openingHours:
+          type: string
+        totalSlots:
+          type: integer
+        freeSlots:
+          type: integer
+        slots:
+          type: array
+          items:
+            $ref: '#/components/schemas/StorageSlotDto'
+        distanceMeters:
+          type: ["number", "null"]
+          format: double
+        status:
+          $ref: '#/components/schemas/HubStatus'
+
+    StorageSlotDto:
+      type: object
+      required: [slotId, code, size, status]
+      properties:
+        slotId:
+          type: string
+        code:
+          type: string
+        size:
+          $ref: '#/components/schemas/ListingSize'
+        status:
+          $ref: '#/components/schemas/SlotStatus'
+
+    HubPage:
+      type: object
+      required: [items, page, size, totalElements, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/HubDto'
+        page:
+          type: integer
+        size:
+          type: integer
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+
+    HubSlotSpec:
+      type: object
+      required: [size, count]
+      properties:
+        size:
+          $ref: '#/components/schemas/ListingSize'
+        count:
+          type: integer
+          minimum: 1
+
+    HubApplicationRequest:
+      type: object
+      required: [organizationName, hubName, address, location, facilities, openingHours, photos, slotSpecs]
+      properties:
+        organizationName:
+          type: string
+        hubName:
+          type: string
+        address:
+          type: string
+        location:
+          $ref: '#/components/schemas/LatLng'
+        facilities:
+          type: array
+          items:
+            type: string
+          minItems: 1
+        openingHours:
+          type: string
+        photos:
+          type: array
+          items:
+            type: string
+          minItems: 1
+        slotSpecs:
+          type: array
+          items:
+            $ref: '#/components/schemas/HubSlotSpec'
+          minItems: 1
+
+    HubApplicationDto:
+      type: object
+      required: [partnerId, ownerUserId, organizationName, approvalStatus, createdAt]
+      properties:
+        partnerId:
+          type: string
+        ownerUserId:
+          type: string
+        organizationName:
+          type: string
+        approvalStatus:
+          $ref: '#/components/schemas/ApprovalStatus'
+        rejectReason:
+          type: ["string", "null"]
+        hubId:
+          type: ["string", "null"]
+        createdAt:
+          type: string
+          format: date-time
+
+    HubApplicationPage:
+      type: object
+      required: [items, page, size, totalElements, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/HubApplicationDto'
+        page:
+          type: integer
+        size:
+          type: integer
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+
+    HubApplicationDecisionRequest:
+      type: object
+      required: [decision]
+      properties:
+        decision:
+          type: string
+          enum: [APPROVE, REJECT]
+        rejectReason:
+          type: ["string", "null"]
+
+    CreateStaffRequest:
+      type: object
+      required: [fullName, phone, password]
+      properties:
+        fullName:
+          type: string
+        phone:
+          type: string
+          pattern: '^0[0-9]{9,10}$'
+        password:
+          type: string
+          minLength: 8
+
+    CreateOfferRequest:
+      type: object
+      required: [price]
+      properties:
+        price:
+          type: integer
+          format: int64
+          minimum: 1000
+
+    RespondOfferRequest:
+      type: object
+      required: [action]
+      properties:
+        action:
+          $ref: '#/components/schemas/OfferAction'
+        counterPrice:
+          type: ["integer", "null"]
+          format: int64
+          minimum: 1000
+
+    OfferDto:
+      type: object
+      required:
+        - offerId
+        - listingId
+        - buyerId
+        - sellerId
+        - proposerId
+        - responderId
+        - price
+        - round
+        - status
+        - createdAt
+        - expiresAt
+      properties:
+        offerId:
+          type: string
+        listingId:
+          type: string
+        wantedRequestId:
+          type: ["string", "null"]
+        buyerId:
+          type: string
+        sellerId:
+          type: string
+        proposerId:
+          type: string
+        responderId:
+          type: string
+        price:
+          type: integer
+          format: int64
+        round:
+          type: integer
+        buyerRoundCount:
+          type: integer
+        sellerRoundCount:
+          type: integer
+        status:
+          $ref: '#/components/schemas/OfferStatus'
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        orderDeadline:
+          type: ["string", "null"]
+          format: date-time
+
+    CreateOrderRequest:
+      type: object
+      required: [offerId, handoverType]
+      properties:
+        offerId:
+          type: string
+        handoverType:
+          $ref: '#/components/schemas/HandoverType'
+        hubId:
+          type: ["string", "null"]
+
+    CreateOrderResponse:
+      type: object
+      required: [orderId, status, agreedPrice, platformFee, vat, totalAmount, paymentExpiresAt]
+      properties:
+        orderId:
+          type: string
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        agreedPrice:
+          type: integer
+          format: int64
+        platformFee:
+          type: integer
+          format: int64
+        vat:
+          type: integer
+          format: int64
+        totalAmount:
+          type: integer
+          format: int64
+        paymentExpiresAt:
+          type: string
+          format: date-time
+
+    OrderDto:
+      type: object
+      required:
+        - orderId
+        - offerId
+        - listingId
+        - buyerId
+        - sellerId
+        - handoverType
+        - agreedPrice
+        - platformFee
+        - vat
+        - totalAmount
+        - storageFee
+        - status
+        - createdAt
+        - paymentExpiresAt
+      properties:
+        orderId:
+          type: string
+        offerId:
+          type: string
+        listingId:
+          type: string
+        buyerId:
+          type: string
+        sellerId:
+          type: string
+        handoverType:
+          $ref: '#/components/schemas/HandoverType'
+        hubId:
+          type: ["string", "null"]
+        agreedPrice:
+          type: integer
+          format: int64
+        platformFee:
+          type: integer
+          format: int64
+        vat:
+          type: integer
+          format: int64
+        totalAmount:
+          type: integer
+          format: int64
+        storageFee:
+          type: integer
+          format: int64
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        createdAt:
+          type: string
+          format: date-time
+        paymentExpiresAt:
+          type: string
+          format: date-time
+        sellerDeadline:
+          type: ["string", "null"]
+          format: date-time
+        buyerDeadline:
+          type: ["string", "null"]
+          format: date-time
+        inspectionDeadline:
+          type: ["string", "null"]
+          format: date-time
+        holdUntil:
+          type: ["string", "null"]
+          format: date-time
+        returnDeadline:
+          type: ["string", "null"]
+          format: date-time
+        evidenceReturnDeadline:
+          type: ["string", "null"]
+          format: date-time
+
+    OrderPaymentRequest:
+      type: object
+      required: [method]
+      properties:
+        method:
+          $ref: '#/components/schemas/PaymentMethod'
+
+    PaymentInitResponse:
+      type: object
+      required: [paymentId, status, amount]
+      properties:
+        paymentId:
+          type: string
+        status:
+          $ref: '#/components/schemas/PaymentStatus'
+        amount:
+          type: integer
+          format: int64
+        qrContent:
+          type: ["string", "null"]
+        expiresAt:
+          type: ["string", "null"]
+          format: date-time
+
+    PaymentWebhookPayload:
+      type: object
+      required: [paymentId, status, transactionRef]
+      properties:
+        paymentId:
+          type: string
+        status:
+          type: string
+          enum: [PAID, FAILED, EXPIRED]
+        amount:
+          type: ["integer", "null"]
+          format: int64
+        transactionRef:
+          type: string
+
+    WebhookAckResponse:
+      type: object
+      required: [received]
+      properties:
+        received:
+          type: boolean
+        duplicate:
+          type: ["boolean", "null"]
+        credited:
+          type: ["string", "null"]
+          enum: [WALLET, null]
+
+    HubCheckInRequest:
+      type: object
+      required: [hubId, slotId, photos]
+      properties:
+        hubId:
+          type: string
+        slotId:
+          type: string
+        photos:
+          type: array
+          items:
+            type: string
+          minItems: 1
+
+    HubCheckInResponse:
+      type: object
+      required: [orderId, status, sealCode, pickupDeadline]
+      properties:
+        orderId:
+          type: string
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        sealCode:
+          type: string
+        pickupDeadline:
+          type: string
+          format: date-time
+
+    SealLabelResponse:
+      type: object
+      required: [orderId, sealCode, hubId, slotCode, barcodeValue, printableHtml]
+      properties:
+        orderId:
+          type: string
+        sealCode:
+          type: string
+        hubId:
+          type: string
+        slotCode:
+          type: string
+        barcodeValue:
+          type: string
+        printableHtml:
+          type: string
+
+    HubRejectCheckInRequest:
+      type: object
+      required: [reason, photos]
+      properties:
+        reason:
+          type: string
+          minLength: 5
+        photos:
+          type: array
+          items:
+            type: string
+          minItems: 1
+
+    VerifyPickupRequest:
+      type: object
+      required: [pickupCode]
+      properties:
+        pickupCode:
+          type: string
+
+    AcceptOrderResponse:
+      type: object
+      required: [orderId, status]
+      properties:
+        orderId:
+          type: string
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        holdUntil:
+          type: ["string", "null"]
+          format: date-time
+        releasedAmount:
+          type: ["integer", "null"]
+          format: int64
+
+    RejectOrderRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 5
+        evidenceUrls:
+          type: array
+          items:
+            type: string
+
+    P2pQrResponse:
+      type: object
+      required: [orderId, qrToken, expiresAt]
+      properties:
+        orderId:
+          type: string
+        qrToken:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+
+    ScanP2pQrRequest:
+      type: object
+      required: [qrToken]
+      properties:
+        qrToken:
+          type: string
+
+    HubIncidentReportRequest:
+      type: object
+      required: [incidentType, reason, photos]
+      properties:
+        incidentType:
+          type: string
+          enum: [BUYER_REJECT_INSPECTION, HIDDEN_DEFECT_RETURN_RECEIVED, HUB_LOST_OR_DAMAGED]
+        reason:
+          type: string
+          minLength: 5
+        photos:
+          type: array
+          items:
+            type: string
+          minItems: 1
+
+    CreateDisputeRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 5
+        evidenceUrls:
+          type: array
+          items:
+            type: string
+
+    AddEvidenceRequest:
+      type: object
+      required: [type, url]
+      properties:
+        type:
+          $ref: '#/components/schemas/EvidenceType'
+        url:
+          type: string
+        note:
+          type: ["string", "null"]
+
+    EvidenceDto:
+      type: object
+      required: [evidenceId, orderId, uploadedBy, type, url, createdAt]
+      properties:
+        evidenceId:
+          type: string
+        disputeId:
+          type: ["string", "null"]
+        orderId:
+          type: string
+        uploadedBy:
+          type: string
+        type:
+          $ref: '#/components/schemas/EvidenceType'
+        url:
+          type: string
+        note:
+          type: ["string", "null"]
+        createdAt:
+          type: string
+          format: date-time
+
+    DisputeDto:
+      type: object
+      required: [disputeId, orderId, openedBy, reason, status, itemAtHub, createdAt]
+      properties:
+        disputeId:
+          type: string
+        orderId:
+          type: string
+        openedBy:
+          type: string
+        reason:
+          type: string
+        status:
+          $ref: '#/components/schemas/DisputeStatus'
+        itemAtHub:
+          type: boolean
+        decision:
+          oneOf:
+            - $ref: '#/components/schemas/DisputeDecision'
+            - type: "null"
+        refundAmount:
+          type: ["integer", "null"]
+          format: int64
+        penalizedParty:
+          oneOf:
+            - $ref: '#/components/schemas/PenalizedParty'
+            - type: "null"
+        decidedAt:
+          type: ["string", "null"]
+          format: date-time
+        appealUntil:
+          type: ["string", "null"]
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+
+    DisputeDetailDto:
+      type: object
+      required: [dispute, order, evidences]
+      properties:
+        dispute:
+          $ref: '#/components/schemas/DisputeDto'
+        order:
+          $ref: '#/components/schemas/OrderDto'
+        evidences:
+          type: array
+          items:
+            $ref: '#/components/schemas/EvidenceDto'
+
+    DisputePage:
+      type: object
+      required: [items, page, size, totalElements, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/DisputeDto'
+        page:
+          type: integer
+        size:
+          type: integer
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+
+    RequestEvidenceDto:
+      type: object
+      required: [note]
+      properties:
+        note:
+          type: string
+          minLength: 5
+
+    DisputeDecisionRequest:
+      type: object
+      required: [decision, reason, penalizedParty]
+      properties:
+        decision:
+          $ref: '#/components/schemas/DisputeDecision'
+        refundAmount:
+          type: ["integer", "null"]
+          format: int64
+          minimum: 1
+        reason:
+          type: string
+          minLength: 5
+        penalizedParty:
+          $ref: '#/components/schemas/PenalizedParty'
+
+    DisputeDecisionResponse:
+      type: object
+      required: [disputeId, status, creditDelta]
+      properties:
+        disputeId:
+          type: string
+        status:
+          $ref: '#/components/schemas/DisputeStatus'
+        appealUntil:
+          type: ["string", "null"]
+          format: date-time
+        creditDelta:
+          type: integer
+
+    AppealDisputeRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 10
+
+    CreateReviewRequest:
+      type: object
+      required: [stars]
+      properties:
+        stars:
+          type: integer
+          minimum: 1
+          maximum: 5
+        comment:
+          type: ["string", "null"]
+
+    ReviewDto:
+      type: object
+      required: [reviewId, orderId, reviewerId, revieweeId, stars, createdAt]
+      properties:
+        reviewId:
+          type: string
+        orderId:
+          type: string
+        reviewerId:
+          type: string
+        revieweeId:
+          type: string
+        stars:
+          type: integer
+        comment:
+          type: ["string", "null"]
+        createdAt:
+          type: string
+          format: date-time

@@ -1,0 +1,14 @@
+{
+  "name": "@passbox/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PassBox TypeScript API, WebSocket, Error Code, and Business Constants Contracts",
+  "scripts": {
+    "gen:types": "openapi-typescript ../openapi/passbox.yaml -o api-types.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "openapi-typescript": "^7.4.0",
+    "typescript": "^5.7.0"
+  }
+}

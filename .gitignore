@@ -1,0 +1,39 @@
+# Java / Maven / Gradle / Spring Boot
+target/
+!.mvn/wrapper/maven-wrapper.jar
+.mvn/timing.properties
+.mvn/wrapper/maven-wrapper.properties
+.gradle/
+build/
+out/
+*.class
+*.jar
+*.war
+*.ear
+hs_err_pid*
+
+# Node / TypeScript / Vite / Frontend
+node_modules/
+dist/
+dist-ssr/
+*.local
+.npm/
+.eslintcache
+*.tsbuildinfo
+
+# IDE & OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Logs
+logs/
+*.log
+npm-debug.log*

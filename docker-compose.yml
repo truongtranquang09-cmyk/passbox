@@ -1,0 +1,53 @@
+services:
+  postgres:
+    image: postgis/postgis:16-3.4
+    container_name: passbox-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: passbox
+      POSTGRES_USER: passbox
+      POSTGRES_PASSWORD: passbox_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - passbox_pgdata:/var/lib/postgresql/data
+      - ./contracts/db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./contracts/db/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U passbox -d passbox"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio:
+    image: minio/minio:latest
+    container_name: passbox-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: passbox_minio
+      MINIO_ROOT_PASSWORD: passbox_minio_password
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - passbox_minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  prism:
+    image: stoplight/prism:4
+    container_name: passbox-prism
+    restart: unless-stopped
+    command: mock -h 0.0.0.0 -p 4010 /contracts/openapi/passbox.yaml
+    ports:
+      - "4010:4010"
+    volumes:
+      - ./contracts:/contracts:ro
+
+volumes:
+  passbox_pgdata:
+  passbox_minio_data:

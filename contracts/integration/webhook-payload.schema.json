@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://passbox.example/contracts/integration/webhook-payload.schema.json",
+  "title": "PaymentGatewayWebhookPayload",
+  "description": "Payload webhook từ Cổng thanh toán gửi tới POST /v1/payments/webhook (Mục 5.2.3c, UC22)",
+  "type": "object",
+  "required": ["paymentId", "status", "transactionRef"],
+  "additionalProperties": false,
+  "properties": {
+    "paymentId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Mã Payment nội bộ của PassBox"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["PAID", "FAILED", "EXPIRED"],
+      "description": "Trạng thái giao dịch từ cổng thanh toán"
+    },
+    "amount": {
+      "type": ["integer", "null"],
+      "minimum": 1,
+      "description": "Số tiền thực nhận bằng VNĐ (số nguyên)"
+    },
+    "transactionRef": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Mã tham chiếu giao dịch phía cổng thanh toán"
+    }
+  }
+}

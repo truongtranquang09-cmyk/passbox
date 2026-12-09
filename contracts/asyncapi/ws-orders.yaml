@@ -1,0 +1,396 @@
+asyncapi: '2.6.0'
+id: 'urn:passbox:ws:orders'
+info:
+  title: PassBox WebSocket Order Events API
+  version: 0.1.0
+  description: |
+    Kênh thông báo thời gian thực qua WebSocket (STOMP) cho vòng đời đơn hàng và tranh chấp.
+    Nguồn: Bảng 5.5 (WS /ws/orders), Mục 5.1.3 (WebSocket STOMP), Mục 5.2.3g, Bảng 4.6.
+    Các sự kiện ngoài ORDER_ESCROWED và PICKUP_READY được suy ra từ máy trạng thái Order & Dispute và đánh dấu x-derived: true.
+  contact:
+    name: PassBox Architecture Team
+  license:
+    name: MIT
+
+tags:
+  - name: orders
+    description: Sự kiện vòng đời đơn hàng và tranh chấp qua STOMP /user/queue/orders
+
+defaultContentType: application/json
+
+servers:
+  production:
+    url: wss://api.passbox.example/ws/orders
+    protocol: wss
+    description: STOMP over WebSocket endpoint (/ws/orders)
+    x-decision: D-05
+  local:
+    url: ws://localhost:8080/ws/orders
+    protocol: ws
+    description: Local Spring Boot STOMP endpoint (/ws/orders)
+    x-decision: D-05
+
+channels:
+  /user/queue/orders:
+    description: |
+      STOMP user-destination topic cho từng người dùng đã xác thực JWT khi CONNECT.
+      Client subscribe "/user/queue/orders"; NotificationService đẩy thông báo tới người mua và/hoặc người bán liên quan.
+    x-decision: D-05
+    x-use-cases: [UC13, UC14, UC15, UC16, UC17, UC18, UC19, UC20, UC23, UC25]
+    subscribe:
+      operationId: receiveOrderEvent
+      summary: Nhận sự kiện thay đổi trạng thái đơn hàng và tranh chấp
+      message:
+        oneOf:
+          - $ref: '#/components/messages/OrderEscrowedEvent'
+          - $ref: '#/components/messages/PickupReadyEvent'
+          - $ref: '#/components/messages/OrderInspectingEvent'
+          - $ref: '#/components/messages/OrderHoldingEvent'
+          - $ref: '#/components/messages/OrderCompletedEvent'
+          - $ref: '#/components/messages/OrderCancelledEvent'
+          - $ref: '#/components/messages/OrderReturningEvent'
+          - $ref: '#/components/messages/OrderDisputedEvent'
+          - $ref: '#/components/messages/OrderRefundedEvent'
+          - $ref: '#/components/messages/DisputeDecidedEvent'
+          - $ref: '#/components/messages/DisputeAppealedEvent'
+
+components:
+  messages:
+    OrderEscrowedEvent:
+      messageId: OrderEscrowedEvent
+      name: ORDER_ESCROWED
+      title: Đơn hàng đã khóa ký quỹ thành công
+      summary: Đẩy tới người mua và người bán sau khi lockEscrow / payFromWallet thành công (Mục 5.2.3g)
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/OrderEscrowedPayload'
+      examples:
+        - name: Mục 5.2.3g
+          payload:
+            event: ORDER_ESCROWED
+            orderId: ORD-20260101-0042
+            handoverType: HUB
+            sellerDeadline: '2026-01-02T05:10:00Z'
+            timestamp: '2026-01-01T05:10:00Z'
+
+    PickupReadyEvent:
+      messageId: PickupReadyEvent
+      name: PICKUP_READY
+      title: Hàng đã nhập kho Hub và sẵn sàng để người mua nhận
+      summary: Đẩy tới người mua kèm pickupCode sau khi Hub check-in thành công (Mục 5.2.3g)
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/PickupReadyPayload'
+      examples:
+        - name: Mục 5.2.3g
+          payload:
+            event: PICKUP_READY
+            orderId: ORD-20260101-0042
+            hubId: HUB-0007
+            pickupCode: '482913'
+            buyerDeadline: '2026-01-03T08:00:00Z'
+            timestamp: '2026-01-01T08:00:00Z'
+
+    OrderInspectingEvent:
+      messageId: OrderInspectingEvent
+      name: ORDER_INSPECTING
+      title: Người mua đã xuất trình mã và đang kiểm tra hàng tại bàn kỹ thuật Hub
+      x-derived: true
+      x-decision: D-14
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/OrderInspectingPayload'
+
+    OrderHoldingEvent:
+      messageId: OrderHoldingEvent
+      name: ORDER_HOLDING
+      title: Đồ điện tử qua Hub đã nghiệm thu và đang giữ tiền bảo đảm lỗi ẩn 24 giờ
+      x-derived: true
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/OrderHoldingPayload'
+
+    OrderCompletedEvent:
+      messageId: OrderCompletedEvent
+      name: ORDER_COMPLETED
+      title: Đơn hàng hoàn tất và đã giải ngân
+      x-derived: true
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/OrderCompletedPayload'
+
+    OrderCancelledEvent:
+      messageId: OrderCancelledEvent
+      name: ORDER_CANCELLED
+      title: Đơn hàng đã bị hủy (hết hạn thanh toán, quá hạn gửi/nhận, quá hạn P2P, hoặc đã thu hồi)
+      x-derived: true
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/OrderCancelledPayload'
+
+    OrderReturningEvent:
+      messageId: OrderReturningEvent
+      name: ORDER_RETURNING
+      title: Quá 48h nhận hàng, đơn chuyển sang chờ người bán thu hồi trong 3 ngày
+      x-derived: true
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/OrderReturningPayload'
+
+    OrderDisputedEvent:
+      messageId: OrderDisputedEvent
+      name: ORDER_DISPUTED
+      title: Đơn hàng phát sinh tranh chấp (từ chối check-in, từ chối nhận, khiếu nại lỗi ẩn, hoặc sự cố Hub)
+      x-derived: true
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/OrderDisputedPayload'
+
+    OrderRefundedEvent:
+      messageId: OrderRefundedEvent
+      name: ORDER_REFUNDED
+      title: Đơn hàng đã hoàn tiền toàn bộ cho người mua
+      x-derived: true
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/OrderRefundedPayload'
+
+    DisputeDecidedEvent:
+      messageId: DisputeDecidedEvent
+      name: DISPUTE_DECIDED
+      title: Trọng tài viên đã ra phán quyết (bắt đầu cửa sổ kháng nghị 48h nếu là phán quyết lần 1)
+      x-derived: true
+      x-decision: D-11
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/DisputeDecidedPayload'
+
+    DisputeAppealedEvent:
+      messageId: DisputeAppealedEvent
+      name: DISPUTE_APPEALED
+      title: Một bên đã gửi kháng nghị phán quyết trong thời hạn 48 giờ
+      x-derived: true
+      x-decision: D-11
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/DisputeAppealedPayload'
+
+  schemas:
+    OrderEscrowedPayload:
+      type: object
+      required: [event, orderId, sellerDeadline]
+      properties:
+        event:
+          type: string
+          enum: [ORDER_ESCROWED]
+        orderId:
+          type: string
+        handoverType:
+          type: string
+          enum: [HUB, P2P]
+        sellerDeadline:
+          type: string
+          format: date-time
+        timestamp:
+          type: string
+          format: date-time
+
+    PickupReadyPayload:
+      type: object
+      required: [event, orderId, pickupCode, buyerDeadline]
+      properties:
+        event:
+          type: string
+          enum: [PICKUP_READY]
+        orderId:
+          type: string
+        hubId:
+          type: string
+        pickupCode:
+          type: string
+        buyerDeadline:
+          type: string
+          format: date-time
+        timestamp:
+          type: string
+          format: date-time
+
+    OrderInspectingPayload:
+      type: object
+      required: [event, orderId, inspectionDeadline]
+      properties:
+        event:
+          type: string
+          enum: [ORDER_INSPECTING]
+        orderId:
+          type: string
+        inspectionDeadline:
+          type: string
+          format: date-time
+        warningAtMinute:
+          type: integer
+          example: 10
+        timestamp:
+          type: string
+          format: date-time
+
+    OrderHoldingPayload:
+      type: object
+      required: [event, orderId, holdUntil]
+      properties:
+        event:
+          type: string
+          enum: [ORDER_HOLDING]
+        orderId:
+          type: string
+        holdUntil:
+          type: string
+          format: date-time
+        timestamp:
+          type: string
+          format: date-time
+
+    OrderCompletedPayload:
+      type: object
+      required: [event, orderId, releasedAmount]
+      properties:
+        event:
+          type: string
+          enum: [ORDER_COMPLETED]
+        orderId:
+          type: string
+        releasedAmount:
+          type: integer
+          format: int64
+        creditDelta:
+          type: integer
+        timestamp:
+          type: string
+          format: date-time
+
+    OrderCancelledPayload:
+      type: object
+      required: [event, orderId, reason]
+      properties:
+        event:
+          type: string
+          enum: [ORDER_CANCELLED]
+        orderId:
+          type: string
+        reason:
+          type: string
+        refundedAmount:
+          type: integer
+          format: int64
+        storageFee:
+          type: integer
+          format: int64
+        creditDelta:
+          type: integer
+        timestamp:
+          type: string
+          format: date-time
+
+    OrderReturningPayload:
+      type: object
+      required: [event, orderId, returnDeadline]
+      properties:
+        event:
+          type: string
+          enum: [ORDER_RETURNING]
+        orderId:
+          type: string
+        returnDeadline:
+          type: string
+          format: date-time
+        buyerCreditDelta:
+          type: integer
+          example: -20
+        timestamp:
+          type: string
+          format: date-time
+
+    OrderDisputedPayload:
+      type: object
+      required: [event, orderId, disputeId, disputeStatus]
+      properties:
+        event:
+          type: string
+          enum: [ORDER_DISPUTED]
+        orderId:
+          type: string
+        disputeId:
+          type: string
+        disputeStatus:
+          type: string
+          enum: [OPEN, AWAITING_RETURN, AWAITING_EVIDENCE, DECIDED, APPEALED, CLOSED]
+        evidenceReturnDeadline:
+          type: string
+          format: date-time
+        timestamp:
+          type: string
+          format: date-time
+
+    OrderRefundedPayload:
+      type: object
+      required: [event, orderId, refundedAmount]
+      properties:
+        event:
+          type: string
+          enum: [ORDER_REFUNDED]
+        orderId:
+          type: string
+        disputeId:
+          type: string
+        refundedAmount:
+          type: integer
+          format: int64
+        timestamp:
+          type: string
+          format: date-time
+
+    DisputeDecidedPayload:
+      type: object
+      required: [event, orderId, disputeId, decision, status]
+      properties:
+        event:
+          type: string
+          enum: [DISPUTE_DECIDED]
+        orderId:
+          type: string
+        disputeId:
+          type: string
+        decision:
+          type: string
+          enum: [REFUND_BUYER, RELEASE_SELLER, PARTIAL_REFUND]
+        status:
+          type: string
+          enum: [DECIDED, CLOSED]
+        refundAmount:
+          type: integer
+          format: int64
+        appealUntil:
+          type: string
+          format: date-time
+        creditDelta:
+          type: integer
+        timestamp:
+          type: string
+          format: date-time
+
+    DisputeAppealedPayload:
+      type: object
+      required: [event, orderId, disputeId, appealedBy]
+      properties:
+        event:
+          type: string
+          enum: [DISPUTE_APPEALED]
+        orderId:
+          type: string
+        disputeId:
+          type: string
+        appealedBy:
+          type: string
+        timestamp:
+          type: string
+          format: date-time

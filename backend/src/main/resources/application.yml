@@ -1,0 +1,48 @@
+server:
+  port: ${SERVER_PORT:8080}
+
+spring:
+  application:
+    name: passbox-backend
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/passbox}
+    username: ${DB_USER:passbox}
+    password: ${DB_PASSWORD:passbox_dev_password}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: none
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+    default-property-inclusion: non_null
+
+passbox:
+  jwt:
+    secret: ${PASSBOX_JWT_SECRET:passbox-dev-jwt-secret-key-must-be-at-least-256-bits-long-2026}
+    access-expiration-seconds: 900
+    refresh-expiration-seconds: 604800
+  webhook:
+    secret: ${PASSBOX_WEBHOOK_SECRET:passbox-dev-webhook-secret}
+  timer:
+    enabled: ${PASSBOX_TIMER_ENABLED:true}
+    scan-interval-ms: ${PASSBOX_TIMER_SCAN_MS:60000}
+  wallet:
+    daily-topup-limit-vnd: ${PASSBOX_DAILY_TOPUP_LIMIT_VND:50000000}
+    daily-withdraw-limit-vnd: ${PASSBOX_DAILY_WITHDRAW_LIMIT_VND:50000000}
+  dev:
+    fix-seed-passwords: ${PASSBOX_FIX_SEED_PASSWORDS:true}
+  minio:
+    endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
+    bucket: ${MINIO_BUCKET:passbox}
+    access-key: ${MINIO_ACCESS_KEY:passbox_minio}
+    secret-key: ${MINIO_SECRET_KEY:passbox_minio_password}
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html

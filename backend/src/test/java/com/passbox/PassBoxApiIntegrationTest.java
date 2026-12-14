@@ -18,6 +18,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -28,6 +29,7 @@ import java.time.temporal.ChronoUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -687,4 +689,28 @@ class PassBoxApiIntegrationTest {
 
         assertThat(timerService.processExpiredOffers(Instant.now().plus(30, ChronoUnit.DAYS))).isGreaterThanOrEqualTo(0);
     }
+    @Test
+    void uploadRejectsInvalidFilesBeforeTouchingStorage() throws Exception {
+        String buyerToken = login("0901000004", "PassBox@2026");
+
+        mockMvc.perform(multipart("/v1/uploads")
+                .file(new MockMultipartFile("file", "note.txt", "text/plain", "hello".getBytes()))
+                .header("Authorization", "Bearer " + buyerToken))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        mockMvc.perform(multipart("/v1/uploads")
+                .file(new MockMultipartFile("file", "empty.png", "image/png", new byte[0]))
+                .header("Authorization", "Bearer " + buyerToken))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        byte[] tooBig = new byte[5 * 1024 * 1024 + 1];
+        mockMvc.perform(multipart("/v1/uploads")
+                .file(new MockMultipartFile("file", "big.png", "image/png", tooBig))
+                .header("Authorization", "Bearer " + buyerToken))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+    }
+
 }

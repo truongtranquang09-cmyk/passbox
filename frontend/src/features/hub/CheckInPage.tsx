@@ -104,7 +104,7 @@ function CheckInForm({ order }: { order: Order }) {
         {slots.length > 0 ? (
           <Select
             label="Ngăn chứa"
-            hint={`Hàng cỡ ${listing.data?.sizeClass ?? ''}: chỉ hiện ngăn trống không nhỏ hơn cỡ hàng`}
+            hint={`Hàng cỡ ${listing.data?.sizeClass ?? ''}: chỉ hiện ngăn trống đúng cỡ (QT14)`}
             value={slotId}
             onChange={(e) => setSlotId(e.target.value)}
             error={touched && !slot ? 'Vui lòng chọn ngăn' : undefined}

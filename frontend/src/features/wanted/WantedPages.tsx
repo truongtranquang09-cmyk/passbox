@@ -1,4 +1,4 @@
-import { useMutation, useQueries } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import type { components } from '@passbox/contracts/api-types';
@@ -12,9 +12,7 @@ import { Input, Select, Textarea } from '@/shared/ui/Field';
 import { EmptyState } from '@/shared/ui/States';
 import { CATEGORIES, CATEGORY_LABEL, type ListingCategory } from '@/features/listings/constants';
 import { LocationPicker } from '@/features/listings/LocationPicker';
-import { useMyListingIds } from '@/features/listings/myListings';
-import { listingKeys } from '@/features/listings/hooks';
-import { saveOffer } from '@/features/offers/store';
+import { useMyListings } from '@/features/listings/hooks';
 import { Note } from '@/features/orders/OrderBlocks';
 import type { LatLng } from '@/shared/lib/geo';
 
@@ -150,17 +148,8 @@ export function WantedFormPage() {
 
 /** Người bán chào giá bằng một tin còn mở của mình (UC08). */
 function QuoteForm() {
-  const session = useSession();
-  const userId = session?.user.userId ?? '';
-  const ids = useMyListingIds(userId);
-  const results = useQueries({
-    queries: ids.map((id) => ({
-      queryKey: listingKeys.detail(id),
-      meta: { silent: true },
-      queryFn: () => unwrap(api.GET('/listings/{id}', { params: { path: { id } } })),
-    })),
-  });
-  const open = results.flatMap((r) => (r.data && r.data.status === 'OPEN' ? [r.data] : []));
+  const mine = useMyListings();
+  const open = (mine.data?.items ?? []).filter((l) => l.status === 'OPEN');
   const [requestId, setRequestId] = useState('');
   const [listingId, setListingId] = useState('');
   const [price, setPrice] = useState('');
@@ -176,10 +165,7 @@ function QuoteForm() {
       onSubmit={(e) => {
         e.preventDefault();
         if (!ok) return;
-        quote.mutate(
-          { listingId: chosen, price: priceNum },
-          { onSuccess: (offer) => saveOffer(userId, offer) },
-        );
+        quote.mutate({ listingId: chosen, price: priceNum });
       }}
     >
       <h2 className="font-semibold">Chào giá cho tin tìm mua</h2>
@@ -194,7 +180,7 @@ function QuoteForm() {
       />
       {open.length === 0 ? (
         <Note tone="warn">
-          <p>Bạn chưa có tin đang mở trên thiết bị này để chào giá.</p>
+          <p>Bạn chưa có tin đang mở để chào giá.</p>
           <Link to="/sell/new" className="underline">
             Đăng tin bán
           </Link>
@@ -225,8 +211,8 @@ function QuoteForm() {
       {quote.data && (
         <Note tone="info">
           <p>
-            Đã gửi chào giá. Mã đề xuất: <b>{quote.data.offerId}</b>. Gửi mã này cho người mua để họ
-            phản hồi ở tin đăng.
+            Đã gửi chào giá. Người mua sẽ thấy đề xuất trong mục <b>Đề xuất giá</b> và có thể chấp
+            nhận hoặc đề xuất ngược.
           </p>
         </Note>
       )}

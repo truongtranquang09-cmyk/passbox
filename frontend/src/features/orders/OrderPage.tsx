@@ -1,4 +1,3 @@
-import { useEffect } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useSession } from '@/shared/api/session';
 import { useQueryClient } from '@tanstack/react-query';
@@ -20,7 +19,6 @@ import {
   StorageWarning,
 } from './OrderBlocks';
 import { panelCell, roleOf, type OrderRole, type PanelAction } from './panelMap';
-import { rememberOrder } from './store';
 
 /** Một khối giao diện cho mỗi hành động trong bảng ánh xạ (panelMap). */
 function renderAction(a: PanelAction, order: Order, role: OrderRole) {
@@ -98,19 +96,13 @@ export function OrderPage() {
   const session = useSession();
   const userId = session?.user.userId ?? '';
   const queryClient = useQueryClient();
-  const order = useOrder(id);
+  // WS là tín hiệu chính; polling 5 giây bảo đảm Hub/trọng tài (không có kênh WS) và mất kết nối vẫn cập nhật.
+  const order = useOrder(id, 5000);
   const listing = useListing(order.data?.listingId, { silent: true });
   const data = order.data;
   const role = data ? roleOf(data, userId) : null;
 
-  // Làm mới đã do WsProvider lo; ở đây chỉ để trang chủ động theo dõi đơn đang xem.
-  useOrderEvents(id, () => undefined);
-
-  useEffect(() => {
-    if (data && role && userId) {
-      rememberOrder(userId, data.orderId, role === 'BUYER' ? data.offerId : undefined);
-    }
-  }, [data, role, userId]);
+  useOrderEvents(id, () => void queryClient.invalidateQueries({ queryKey: ['order', id] }));
 
   if (order.isPending) return <LoadingState />;
   if (order.isError) {

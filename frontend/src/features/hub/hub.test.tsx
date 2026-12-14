@@ -46,6 +46,37 @@ async function lookup(order = 'ORD-1') {
   await userEvent.click(screen.getByRole('button', { name: 'Xác nhận' }));
 }
 
+describe('bảng điều phối', () => {
+  it('tải ba nhóm đơn đang xử lý từ /hub/orders kèm lối tắt thao tác', async () => {
+    staff();
+    server.use(
+      http.get(url('/hub/orders'), ({ request }) => {
+        const status = new URL(request.url).searchParams.get('status');
+        const byStatus: Record<string, ReturnType<typeof fakeOrder>[]> = {
+          ESCROWED: [fakeOrder({ orderId: 'O-1', status: 'ESCROWED' })],
+          STORED: [fakeOrder({ orderId: 'O-2', status: 'STORED' })],
+          RETURNING: [fakeOrder({ orderId: 'O-3', status: 'RETURNING' })],
+        };
+        return HttpResponse.json(page(byStatus[status ?? ''] ?? []));
+      }),
+      http.get(url('/listings/LST-1'), () => HttpResponse.json(fakeListing())),
+    );
+    renderApp('/hub');
+    const checkIn = await screen.findByRole('region', { name: 'Chờ nhập kho' });
+    expect(await within(checkIn).findByRole('link', { name: 'Nhập kho' })).toHaveAttribute(
+      'href',
+      '/hub/check-in/O-1',
+    );
+    const stored = screen.getByRole('region', { name: 'Đang giữ tại Hub' });
+    expect(await within(stored).findByText('O-2')).toBeInTheDocument();
+    const returning = screen.getByRole('region', { name: 'Chờ trả người bán' });
+    expect(await within(returning).findByRole('link', { name: 'Trả hàng' })).toHaveAttribute(
+      'href',
+      '/hub/returns?order=O-3',
+    );
+  });
+});
+
 describe('quét mã đơn', () => {
   it('hiện tóm tắt đơn: mô tả, ảnh đăng bán, hạn gửi hàng, và nút Nhập kho', async () => {
     staff();
@@ -87,7 +118,7 @@ describe('quét mã đơn', () => {
 });
 
 describe('nhập kho', () => {
-  it('chỉ liệt kê ngăn trống không nhỏ hơn cỡ hàng; thiếu ảnh thì báo lỗi và không gọi API', async () => {
+  it('chỉ liệt kê ngăn trống đúng cỡ hàng (QT14); thiếu ảnh thì báo lỗi và không gọi API', async () => {
     staff();
     mockBase();
     let called = false;
@@ -100,7 +131,7 @@ describe('nhập kho', () => {
       within(select)
         .getAllByRole('option')
         .map((o) => o.textContent),
-    ).toEqual(['Chọn ngăn', 'A-1 (cỡ S)', 'A-2 (cỡ M)']);
+    ).toEqual(['Chọn ngăn', 'A-1 (cỡ S)']);
     await userEvent.selectOptions(select, 'SLOT-A1');
     await userEvent.click(screen.getByRole('button', { name: 'Nhập kho' }));
     expect(await screen.findByText(/ít nhất một ảnh hoặc video/)).toBeInTheDocument();

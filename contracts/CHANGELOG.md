@@ -11,6 +11,7 @@ Mọi thay đổi đối với bộ contract trong `/contracts` được ghi nh�
 - OpenAPI (D-25): `GET /offers`, `GET /orders`, `GET /users/me/listings`, `GET /hub/orders`,
   `GET /orders/{id}/pickup-code` cùng schema `OfferPage`, `OrderPage`, `PickupCodeResponse`.
 - AsyncAPI (D-25): sự kiện `OFFER_RECEIVED`, `OFFER_RESPONDED`, `ORDER_CREATED` và payload tương ứng.
+- OpenAPI (D-26): `POST /uploads` (multipart, MinIO) cho ảnh ≤ 5 MB và video ≤ 25 MB, schema `UploadResponse`.
 
 ### Changed
 - `contracts/db/schema.sql`: CHECK constraint `offers.status` bổ sung `CONSUMED`.

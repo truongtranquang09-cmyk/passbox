@@ -47,9 +47,13 @@ export function FileUploader({
       );
       setItems((all) => all.filter((i) => i.id !== item.id));
       onChange([...current, url]);
-    } catch {
+    } catch (e) {
       setItems((all) =>
-        all.map((i) => (i.id === item.id ? { ...i, error: 'Tải lên thất bại.' } : i)),
+        all.map((i) =>
+          i.id === item.id
+            ? { ...i, error: e instanceof Error ? e.message : 'Tải lên thất bại.' }
+            : i,
+        ),
       );
     }
   }
@@ -74,9 +78,13 @@ export function FileUploader({
           url = await uploadFile(item.file, (percent) =>
             setItems((all) => all.map((i) => (i.id === item.id ? { ...i, percent } : i))),
           );
-        } catch {
+        } catch (e) {
           setItems((all) =>
-            all.map((i) => (i.id === item.id ? { ...i, error: 'Tải lên thất bại.' } : i)),
+            all.map((i) =>
+              i.id === item.id
+                ? { ...i, error: e instanceof Error ? e.message : 'Tải lên thất bại.' }
+                : i,
+            ),
           );
         }
         if (url) {
@@ -141,7 +149,13 @@ export function FileUploader({
             ref={fileRef}
             id={inputId}
             type="file"
-            accept={kind === 'video' ? 'video/*' : kind === 'image' ? 'image/*' : 'image/*,video/*'}
+            accept={
+              kind === 'video'
+                ? 'video/mp4,video/webm'
+                : kind === 'image'
+                  ? 'image/jpeg,image/png,image/webp'
+                  : 'image/jpeg,image/png,image/webp,video/mp4,video/webm'
+            }
             multiple={max > 1}
             aria-labelledby={`${inputId}-label`}
             className="text-sm"

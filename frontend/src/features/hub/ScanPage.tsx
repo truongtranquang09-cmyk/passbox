@@ -1,5 +1,6 @@
 import { Link, useSearchParams } from 'react-router-dom';
 import { HubOrderCard } from './HubOrderCard';
+import { HubOrdersBoard } from './HubOrdersBoard';
 import { OrderLookup, RecentOrders } from './OrderLookup';
 
 const btn =
@@ -11,7 +12,9 @@ export function ScanPage() {
   const orderId = params.get('order');
   return (
     <div className="flex flex-col gap-4 p-4">
-      <h1 className="text-xl font-semibold">Quét mã đơn</h1>
+      <h1 className="text-xl font-semibold">Bảng điều phối Hub</h1>
+      <HubOrdersBoard />
+      <h2 className="mt-2 text-lg font-semibold">Tra cứu đơn</h2>
       <OrderLookup onFound={(id) => setParams({ order: id })} />
       {orderId ? (
         <HubOrderCard orderId={orderId}>

@@ -11,11 +11,12 @@ import { Textarea } from '@/shared/ui/Field';
 import { MoneyBreakdown } from '@/shared/ui/MoneyBreakdown';
 import { QrDisplay } from '@/shared/ui/QrDisplay';
 import { QrScanner } from '@/shared/ui/QrScanner';
-import { getPickupCode, getStoredResult } from '@/shared/ws/events';
+import { getStoredResult } from '@/shared/ws/events';
 import {
   useAcceptOrder,
   useOrderHub,
   useP2pQr,
+  usePickupCode,
   useRejectOrder,
   useScanP2p,
   type Order,
@@ -74,27 +75,32 @@ export function HubInfoBlock({ order }: { order: Order }) {
   );
 }
 
-/** Mã nhận hàng 6 số + QR. OrderDto không có mã nên chỉ có khi thiết bị này đã nhận sự kiện PICKUP_READY. */
+/** Mã nhận hàng 6 số + QR, đọc từ GET /orders/{id}/pickup-code nên không mất khi đăng xuất hay đổi máy. */
 export function PickupCodeBlock({ order }: { order: Order }) {
-  const code = getPickupCode(order.orderId);
+  const code = usePickupCode(order.orderId, true);
   return (
     <section
       aria-label="Mã nhận hàng"
       className="flex flex-col items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4"
     >
-      {code ? (
+      {code.isPending ? (
+        <p role="status" className="text-sm text-slate-600">
+          Đang tải mã nhận hàng…
+        </p>
+      ) : code.data ? (
         <>
           <p className="text-sm text-slate-700">Đưa mã này cho nhân viên Hub</p>
-          <p className="font-mono text-4xl font-bold tracking-[0.3em] text-emerald-900">{code}</p>
+          <p className="font-mono text-4xl font-bold tracking-[0.3em] text-emerald-900">
+            {code.data.pickupCode}
+          </p>
           <QrDisplay value={order.orderId} size={160} caption={`Mã đơn ${order.orderId}`} />
         </>
       ) : (
         <Note tone="warn">
-          <p>
-            Thiết bị này chưa có mã nhận hàng. Mã chỉ được gửi qua thông báo khi hàng vào kho, nên
-            có thể nằm trên thiết bị bạn đã mở ứng dụng lúc đó.
-          </p>
-          <p>Nếu không tìm thấy, hãy nhờ nhân viên Hub hỗ trợ tại quầy.</p>
+          <p>Chưa tải được mã nhận hàng. Kiểm tra kết nối rồi thử lại.</p>
+          <Button variant="secondary" onClick={() => void code.refetch()}>
+            Thử lại
+          </Button>
         </Note>
       )}
     </section>

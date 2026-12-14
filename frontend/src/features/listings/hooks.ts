@@ -44,6 +44,19 @@ export function useSearchListings(p: SearchParams) {
   });
 }
 
+/** Tin của chính người gọi, mới nhất trước (GET /users/me/listings). */
+export function useMyListings(status?: components['schemas']['ListingStatus']) {
+  return useQuery({
+    queryKey: ['listings', 'mine', status ?? 'ALL'] as const,
+    queryFn: () =>
+      unwrap(
+        api.GET('/users/me/listings', {
+          params: { query: { ...(status ? { status } : {}), size: 100 } },
+        }),
+      ),
+  });
+}
+
 export function useListing(id: string | undefined, opts: { silent?: boolean } = {}) {
   return useQuery({
     queryKey: listingKeys.detail(id ?? ''),

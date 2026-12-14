@@ -7,18 +7,20 @@ import { fakeHub, fakeListing, fakeOffer, fakeOrder, page } from '@/test/fixture
 import { server } from '@/test/msw';
 import { loginAs, renderApp } from '@/test/utils';
 import vectors from '../../../../contracts/domain/money-test-vectors.json';
-import { saveOffer } from '@/features/offers/store';
-import { rememberOrder } from './store';
 
 const url = (p: string) => `${API_BASE_URL}${p}`;
 
+const acceptedOffer = () =>
+  fakeOffer({
+    status: 'ACCEPTED',
+    orderDeadline: new Date(Date.now() + 7200_000).toISOString(),
+  });
+
 function setup() {
   loginAs({ userId: 'USR-BUYER' });
-  saveOffer(
-    'USR-BUYER',
-    fakeOffer({ status: 'ACCEPTED', orderDeadline: new Date(Date.now() + 7200_000).toISOString() }),
-  );
   server.use(
+    http.get(url('/offers'), () => HttpResponse.json(page([acceptedOffer()]))),
+    http.get(url('/orders'), () => HttpResponse.json(page([]))),
     http.get(url('/listings/LST-1'), () => HttpResponse.json(fakeListing())),
     http.get(url('/hubs'), () =>
       HttpResponse.json(
@@ -35,6 +37,11 @@ function setup() {
       }),
     ),
   );
+}
+
+/** Đơn đã tạo trước đó được tìm lại từ GET /orders (không dựa vào bộ nhớ thiết bị). */
+function mockExistingOrder() {
+  server.use(http.get(url('/orders'), () => HttpResponse.json(page([fakeOrder()]))));
 }
 
 async function chooseHubAndConfirm() {
@@ -171,7 +178,7 @@ describe('checkout: tạo đơn và thanh toán', () => {
 
   it('thanh toán ví hai lần liên tiếp dùng cùng Idempotency-Key và chuyển sang đơn khi ESCROWED', async () => {
     setup();
-    rememberOrder('USR-BUYER', 'ORD-1', 'OFR-1');
+    mockExistingOrder();
     const keys: (string | null)[] = [];
     let paid = false;
     server.use(
@@ -196,7 +203,7 @@ describe('checkout: tạo đơn và thanh toán', () => {
 
   it('không đủ số dư ví: gợi ý nạp tiền hoặc đổi sang QR', async () => {
     setup();
-    rememberOrder('USR-BUYER', 'ORD-1', 'OFR-1');
+    mockExistingOrder();
     server.use(
       http.get(url('/orders/ORD-1'), () => HttpResponse.json(fakeOrder())),
       http.post(url('/orders/ORD-1/payments'), () =>
@@ -217,7 +224,7 @@ describe('checkout: tạo đơn và thanh toán', () => {
 
   it('thanh toán QR hiện mã và đếm ngược; đơn chuyển ESCROWED qua làm mới thì sang trang đơn', async () => {
     setup();
-    rememberOrder('USR-BUYER', 'ORD-1', 'OFR-1');
+    mockExistingOrder();
     let escrowed = false;
     server.use(
       http.get(url('/orders/ORD-1'), () =>
@@ -249,7 +256,7 @@ describe('checkout: tạo đơn và thanh toán', () => {
 
   it('hết 15 phút: gọi lại GET /orders/{id} và hiện trạng thái server trả về', async () => {
     setup();
-    rememberOrder('USR-BUYER', 'ORD-1', 'OFR-1');
+    mockExistingOrder();
     let gets = 0;
     server.use(
       http.get(url('/orders/ORD-1'), () => {
@@ -273,7 +280,7 @@ describe('checkout: tạo đơn và thanh toán', () => {
 
   it('hủy đơn khi còn PENDING_PAYMENT gọi POST /orders/{id}/cancel', async () => {
     setup();
-    rememberOrder('USR-BUYER', 'ORD-1', 'OFR-1');
+    mockExistingOrder();
     let cancelled = false;
     server.use(
       http.get(url('/orders/ORD-1'), () => HttpResponse.json(fakeOrder())),

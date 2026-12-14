@@ -1342,6 +1342,42 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /uploads:
+    post:
+      operationId: uploadMedia
+      summary: Tải ảnh/video bằng chứng lên MinIO (JPEG/PNG/WEBP ≤ 5 MB, MP4/WEBM ≤ 25 MB)
+      tags: [Media]
+      x-roles: [USER, HUB_STAFF]
+      x-use-cases: [UC14, UC18, UC19]
+      x-functional-requirements: [FR13, FR18]
+      x-decision: D-26
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Tệp đã lưu và có URL công khai
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /hub/orders:
     get:
       operationId: listHubOrders
@@ -3221,6 +3257,19 @@ components:
         evidenceReturnDeadline:
           type: ["string", "null"]
           format: date-time
+
+    UploadResponse:
+      type: object
+      required: [url, contentType, size]
+      properties:
+        url:
+          type: string
+          format: uri
+        contentType:
+          type: string
+        size:
+          type: integer
+          format: int64
 
     OrderPage:
       type: object

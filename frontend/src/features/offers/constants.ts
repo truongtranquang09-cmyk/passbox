@@ -4,6 +4,7 @@ import type { components } from '@passbox/contracts/api-types';
 export type Offer = components['schemas']['OfferDto'];
 export type OfferStatus = components['schemas']['OfferStatus'];
 export type OfferAction = components['schemas']['OfferAction'];
+export type OfferRole = 'BUYER' | 'SELLER';
 
 export const MIN_OFFER_VND = 1000;
 export const MAX_ROUNDS = PASSBOX_CONSTANTS.NEGOTIATION.MAX_ROUNDS_PER_SIDE;

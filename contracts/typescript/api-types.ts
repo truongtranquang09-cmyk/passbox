@@ -530,6 +530,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Tải ảnh/video bằng chứng lên MinIO (JPEG/PNG/WEBP ≤ 5 MB, MP4/WEBM ≤ 25 MB) */
+        post: operations["uploadMedia"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/hub/orders": {
         parameters: {
             query?: never;
@@ -1316,6 +1333,13 @@ export interface components {
             returnDeadline?: string | null;
             /** Format: date-time */
             evidenceReturnDeadline?: string | null;
+        };
+        UploadResponse: {
+            /** Format: uri */
+            url: string;
+            contentType: string;
+            /** Format: int64 */
+            size: number;
         };
         OrderPage: {
             items: components["schemas"]["OrderDto"][];
@@ -2869,6 +2893,37 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            500: components["responses"]["InternalError"];
+        };
+    };
+    uploadMedia: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** Format: binary */
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Tệp đã lưu và có URL công khai */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
             500: components["responses"]["InternalError"];
         };
     };

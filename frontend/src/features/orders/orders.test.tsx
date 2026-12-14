@@ -4,17 +4,16 @@ import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 import { API_BASE_URL } from '@/shared/api/client';
 import { publishOrderEvent } from '@/shared/ws/bus';
-import { storePickupCode } from '@/shared/ws/events';
 import { fakeHub, fakeListing, fakeOrder, page } from '@/test/fixtures';
 import { server } from '@/test/msw';
 import { loginAs, renderApp } from '@/test/utils';
-import { rememberOrder } from './store';
 
 const url = (p: string) => `${API_BASE_URL}${p}`;
 const iso = (ms: number) => new Date(Date.now() + ms).toISOString();
 
 function mockOrders(orders: ReturnType<typeof fakeOrder>[]) {
   server.use(
+    http.get(url('/orders'), () => HttpResponse.json(page(orders))),
     http.get(url('/orders/:id'), ({ params }) => {
       const o = orders.find((x) => x.orderId === params.id);
       return o
@@ -27,7 +26,7 @@ function mockOrders(orders: ReturnType<typeof fakeOrder>[]) {
 }
 
 describe('/orders: danh sách đơn của tôi', () => {
-  it('chia tab, phân biệt mua/bán và bỏ qua đơn không thuộc về mình', async () => {
+  it('chia vai trò và tab trạng thái, chỉ hiện đơn của chính mình', async () => {
     loginAs({ userId: 'USR-BUYER' });
     mockOrders([
       fakeOrder({ orderId: 'O-A', status: 'ESCROWED' }),
@@ -35,7 +34,6 @@ describe('/orders: danh sách đơn của tôi', () => {
       fakeOrder({ orderId: 'O-C', status: 'CANCELLED' }),
       fakeOrder({ orderId: 'O-D', status: 'STORED', buyerId: 'USR-X', sellerId: 'USR-Y' }),
     ]);
-    for (const id of ['O-A', 'O-B', 'O-C', 'O-D', 'O-MISSING']) rememberOrder('USR-BUYER', id);
     renderApp('/orders');
 
     const list = await screen.findByRole('list', { name: 'Danh sách đơn' });
@@ -44,20 +42,23 @@ describe('/orders: danh sách đơn của tôi', () => {
     expect(within(list).getByText('Đã ký quỹ')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /Đang xử lý \(1\)/ })).toBeInTheDocument();
 
+    await userEvent.click(screen.getByRole('tab', { name: 'Tôi bán' }));
     await userEvent.click(screen.getByRole('tab', { name: /Hoàn tất \(1\)/ }));
     expect(
-      within(screen.getByRole('list', { name: 'Danh sách đơn' })).getByText('Bán'),
+      within(await screen.findByRole('list', { name: 'Danh sách đơn' })).getByText('Bán'),
     ).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Tôi mua' }));
     await userEvent.click(screen.getByRole('tab', { name: /Đã hủy/ }));
     expect(
-      within(screen.getByRole('list', { name: 'Danh sách đơn' })).getByText('Đã hủy'),
+      within(await screen.findByRole('list', { name: 'Danh sách đơn' })).getByText('Đã hủy'),
     ).toBeInTheDocument();
   });
 
   it('chưa có đơn thì hiện trạng thái rỗng', async () => {
     loginAs({ userId: 'USR-BUYER' });
     renderApp('/orders');
-    expect(await screen.findByText('Chưa có đơn nào trên thiết bị này')).toBeInTheDocument();
+    expect(await screen.findByText('Bạn chưa có đơn mua nào')).toBeInTheDocument();
   });
 });
 
@@ -128,26 +129,35 @@ describe('/orders/:id theo vai trò', () => {
     expect(await screen.findByText('Đơn hàng đã hoàn tất')).toBeInTheDocument();
   });
 
-  it('người mua STORED: hiện mã nhận hàng đã lưu từ PICKUP_READY, kèm cảnh báo phí lưu kho', async () => {
+  it('người mua STORED: hiện mã nhận hàng đọc từ server, kèm cảnh báo phí lưu kho', async () => {
     loginAs({ userId: 'USR-BUYER' });
-    storePickupCode('ORD-1', '482913');
     mockOrders([fakeOrder({ status: 'STORED', buyerDeadline: iso(40 * 3600_000) })]);
+    server.use(
+      http.get(url('/orders/ORD-1/pickup-code'), () =>
+        HttpResponse.json({ orderId: 'ORD-1', pickupCode: '482913' }),
+      ),
+    );
     renderApp('/orders/ORD-1');
     expect(await screen.findByText('482913')).toBeInTheDocument();
     expect(screen.getByText(/phí lưu kho theo chính sách/)).toBeInTheDocument();
     expect(screen.getByRole('timer')).toHaveTextContent('Hạn nhận hàng');
   });
 
-  it('người mua STORED nhưng thiết bị chưa có mã: giải thích thay vì hiện mã sai', async () => {
+  it('người mua STORED nhưng chưa tải được mã: giải thích và cho thử lại', async () => {
     loginAs({ userId: 'USR-BUYER' });
     mockOrders([fakeOrder({ status: 'STORED', buyerDeadline: iso(40 * 3600_000) })]);
+    server.use(
+      http.get(url('/orders/ORD-1/pickup-code'), () =>
+        HttpResponse.json({ code: 'NOT_FOUND', message: 'x' }, { status: 404 }),
+      ),
+    );
     renderApp('/orders/ORD-1');
-    expect(await screen.findByText(/chưa có mã nhận hàng/)).toBeInTheDocument();
+    expect(await screen.findByText(/Chưa tải được mã nhận hàng/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Thử lại' })).toBeInTheDocument();
   });
 
   it('người bán STORED không thấy mã nhận hàng', async () => {
     loginAs({ userId: 'USR-SELLER' });
-    storePickupCode('ORD-1', '482913');
     mockOrders([fakeOrder({ status: 'STORED', buyerDeadline: iso(40 * 3600_000) })]);
     renderApp('/orders/ORD-1');
     expect(await screen.findByText('Hàng đã vào Hub, chờ người mua nhận')).toBeInTheDocument();
@@ -265,7 +275,7 @@ describe('/orders/:id theo vai trò', () => {
 });
 
 describe('/orders/:id cập nhật theo WS', () => {
-  it('PICKUP_READY lưu mã rồi làm mới đơn, trang tự chuyển sang STORED và hiện mã', async () => {
+  it('PICKUP_READY làm mới đơn, trang tự chuyển sang STORED và đọc mã từ server', async () => {
     loginAs({ userId: 'USR-BUYER' });
     let status: 'ESCROWED' | 'STORED' = 'ESCROWED';
     server.use(
@@ -276,6 +286,9 @@ describe('/orders/:id cập nhật theo WS', () => {
             ...(status === 'STORED' ? { buyerDeadline: iso(40 * 3600_000) } : {}),
           }),
         ),
+      ),
+      http.get(url('/orders/ORD-1/pickup-code'), () =>
+        HttpResponse.json({ orderId: 'ORD-1', pickupCode: '990011' }),
       ),
       http.get(url('/listings/LST-1'), () => HttpResponse.json(fakeListing())),
       http.get(url('/hubs'), () => HttpResponse.json(page([fakeHub()]))),
@@ -294,11 +307,16 @@ describe('/orders/:id cập nhật theo WS', () => {
     expect(await screen.findByText('990011')).toBeInTheDocument();
   });
 
-  it('mọi sự kiện WS đều nhớ orderId để hiện ở /orders', async () => {
+  it('sự kiện WS làm mới danh sách đơn đọc từ server', async () => {
     loginAs({ userId: 'USR-BUYER' });
-    mockOrders([fakeOrder({ orderId: 'O-NEW', status: 'ESCROWED' })]);
+    let items: ReturnType<typeof fakeOrder>[] = [];
+    server.use(
+      http.get(url('/orders'), () => HttpResponse.json(page(items))),
+      http.get(url('/listings/LST-1'), () => HttpResponse.json(fakeListing())),
+    );
     renderApp('/orders');
-    await screen.findByText('Chưa có đơn nào trên thiết bị này');
+    await screen.findByText('Bạn chưa có đơn mua nào');
+    items = [fakeOrder({ orderId: 'O-NEW', status: 'ESCROWED' })];
     act(() =>
       publishOrderEvent({
         event: 'ORDER_ESCROWED',

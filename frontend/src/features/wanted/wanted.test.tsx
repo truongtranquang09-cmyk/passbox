@@ -3,11 +3,9 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 import { API_BASE_URL } from '@/shared/api/client';
-import { fakeListing } from '@/test/fixtures';
+import { fakeListing, page } from '@/test/fixtures';
 import { server } from '@/test/msw';
 import { loginAs, renderApp } from '@/test/utils';
-import { rememberListing } from '@/features/listings/myListings';
-import { getOffer } from '@/features/offers/store';
 
 const url = (p: string) => `${API_BASE_URL}${p}`;
 const T = { timeout: 8000 };
@@ -56,17 +54,26 @@ describe('tin tìm mua', () => {
     expect(list).toHaveTextContent('9.000.000');
   });
 
-  it('người bán chào giá bằng tin OPEN của mình; đề xuất trả về được lưu để theo dõi', async () => {
+  it('người bán chào giá bằng tin OPEN của mình; người mua thấy trong hộp thư đề xuất', async () => {
     loginAs({ userId: 'USR-SELLER' });
-    rememberListing('USR-SELLER', 'LST-1');
-    rememberListing('USR-SELLER', 'LST-2');
     let body: unknown = null;
     server.use(
-      http.get(url('/listings/LST-1'), () =>
-        HttpResponse.json(fakeListing({ listingId: 'LST-1', title: 'iPhone 13 đẹp' })),
-      ),
-      http.get(url('/listings/LST-2'), () =>
-        HttpResponse.json(fakeListing({ listingId: 'LST-2', title: 'Đã bán rồi', status: 'SOLD' })),
+      http.get(url('/users/me/listings'), () =>
+        HttpResponse.json(
+          page([
+            fakeListing({
+              listingId: 'LST-1',
+              title: 'iPhone 13 đẹp',
+              sellerId: 'USR-SELLER',
+            }),
+            fakeListing({
+              listingId: 'LST-2',
+              title: 'Đã bán rồi',
+              sellerId: 'USR-SELLER',
+              status: 'SOLD',
+            }),
+          ]),
+        ),
       ),
       http.post(url('/wanted-requests/WR-1/quotes'), async ({ request }) => {
         body = await request.json();
@@ -98,15 +105,17 @@ describe('tin tìm mua', () => {
     await userEvent.type(within(form).getByLabelText(/Giá chào/), '8800000');
     await userEvent.click(within(form).getByRole('button', { name: 'Gửi chào giá' }));
     await waitFor(() => expect(body).toEqual({ listingId: 'LST-1', price: 8800000 }));
-    expect(await within(form).findByText('OFR-Q1')).toBeInTheDocument();
-    expect(getOffer('USR-SELLER', 'OFR-Q1')?.price).toBe(8800000);
+    expect(await within(form).findByText(/Người mua sẽ thấy đề xuất/)).toBeInTheDocument();
   });
 
   it('chào giá vào tin không còn mở: hiện lỗi của server', async () => {
     loginAs({ userId: 'USR-SELLER' });
-    rememberListing('USR-SELLER', 'LST-1');
     server.use(
-      http.get(url('/listings/LST-1'), () => HttpResponse.json(fakeListing())),
+      http.get(url('/users/me/listings'), () =>
+        HttpResponse.json(
+          page([fakeListing({ listingId: 'LST-1', sellerId: 'USR-SELLER' })]),
+        ),
+      ),
       http.post(url('/wanted-requests/WR-9/quotes'), () =>
         HttpResponse.json({ code: 'INVALID_TRANSITION', message: 'x' }, { status: 409 }),
       ),

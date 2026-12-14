@@ -20,7 +20,6 @@ import {
 } from './constants';
 import { useCreateListing, useListing, useUpdateListing } from './hooks';
 import { LocationPicker } from './LocationPicker';
-import { rememberListing } from './myListings';
 import { listingSchema, type ListingFormValues } from './schemas';
 
 /** Tên trường server dùng → tên trường trên form. */
@@ -83,7 +82,6 @@ export function ListingFormPage() {
 
 function ListingForm({ existing }: { existing?: Listing }) {
   const editing = existing !== undefined;
-  const session = useSession();
   const navigate = useNavigate();
   const { notify } = useToast();
   const create = useCreateListing();
@@ -151,8 +149,7 @@ function ListingForm({ existing }: { existing?: Listing }) {
       create.mutate(
         { ...common, category: v.category, location: v.location! },
         {
-          onSuccess: (l) => {
-            if (session) rememberListing(session.user.userId, l.listingId);
+          onSuccess: () => {
             notify('Đã đăng tin.', 'success');
             void navigate('/sell');
           },

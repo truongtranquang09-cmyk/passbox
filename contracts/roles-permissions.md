@@ -62,6 +62,7 @@
 | `POST /orders/{id}/payments` | `createOrderPayment` | UC13, UC22 | FR12 | — | ✓ | — | — | — | — | — | User Web App | Chỉ `buyerId`; `Idempotency-Key` |
 | `POST /orders/{id}/cancel` | `cancelOrder` | UC13 | FR12 | — | ✓ | — | — | — | — | — | User Web App | Chỉ `buyerId` khi `PENDING_PAYMENT` |
 | `POST /payments/webhook` | `handlePaymentWebhook` | UC22 | FR02, FR12 | — | — | — | — | — | — | ✓ | Payment Gateway | Không JWT; xác thực HMAC `X-Signature` |
+| `POST /uploads` | `uploadMedia` | UC14, UC18, UC19 | FR13, FR18 | — | ✓ | — | ✓ | — | — | — | User Web / Hub Station Portal | Ảnh JPEG/PNG/WEBP ≤ 5 MB; video MP4/WEBM ≤ 25 MB (`D-26`) |
 | `GET /hub/orders` | `listHubOrders` | UC14, UC15, UC16 | FR13, FR14 | — | — | — | ✓ | — | — | — | Hub Station Portal | Chỉ đơn `HUB` tại đúng `hubId` của nhân viên |
 | `POST /hub/orders/{id}/check-in` | `hubCheckIn` | UC14 | FR13 | — | — | — | ✓ | — | — | — | Hub Station Portal | Đúng `hubId` của nhân viên |
 | `GET /hub/orders/{id}/seal-label` | `getSealLabel` | UC14 | FR13 | — | — | — | ✓ | — | — | — | Hub Station Portal | In tem nhiệt qua trình duyệt |

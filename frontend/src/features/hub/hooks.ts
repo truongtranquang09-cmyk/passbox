@@ -5,16 +5,14 @@ import { orderKey } from '@/features/orders/hooks';
 
 export type IncidentType = components['schemas']['HubIncidentReportRequest']['incidentType'];
 
-const SIZE_RANK = { S: 1, M: 2, L: 3 } as const;
-
-/** Ngăn dùng được cho món hàng: còn trống và không nhỏ hơn cỡ hàng. Ngăn đúng cỡ xếp trước. */
+/** Ngăn dùng được cho món hàng: còn trống và đúng cỡ (QT14; backend từ chối ngăn khác cỡ). */
 export function fittingSlots(
   slots: components['schemas']['StorageSlotDto'][] | undefined,
-  sizeClass: keyof typeof SIZE_RANK,
+  sizeClass: components['schemas']['ListingSize'],
 ) {
   return (slots ?? [])
-    .filter((s) => s.status === 'FREE' && SIZE_RANK[s.size] >= SIZE_RANK[sizeClass])
-    .sort((a, b) => SIZE_RANK[a.size] - SIZE_RANK[b.size] || a.code.localeCompare(b.code));
+    .filter((s) => s.status === 'FREE' && s.size === sizeClass)
+    .sort((a, b) => a.code.localeCompare(b.code));
 }
 
 export function useHubCheckIn(orderId: string) {

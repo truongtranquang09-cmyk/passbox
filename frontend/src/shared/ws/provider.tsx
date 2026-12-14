@@ -2,7 +2,6 @@ import { useEffect, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSession } from '@/shared/api/session';
 import { useToast } from '@/shared/ui/toast';
-import { rememberOrder } from '@/features/orders/store';
 import { installWsSimulator, subscribeOrderEvents } from './bus';
 import { handleOrderEvent, refreshAfterReconnect } from './handlers';
 import { startOrderSocket } from './stomp';
@@ -16,19 +15,14 @@ export function WsProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const { notify } = useToast();
   const isUser = session?.user.role === 'USER';
-  const userId = session?.user.userId;
 
   useEffect(() => {
     if (import.meta.env.VITE_ENABLE_WS_SIMULATOR === 'true') installWsSimulator();
   }, []);
 
   useEffect(() => {
-    return subscribeOrderEvents((e) => {
-      // Contract chưa có "đơn của tôi": mọi đơn nhận được qua WS đều được nhớ để hiện ở /orders.
-      if (userId && 'orderId' in e) rememberOrder(userId, e.orderId);
-      handleOrderEvent(e, { queryClient, notify });
-    });
-  }, [queryClient, notify, userId]);
+    return subscribeOrderEvents((e) => handleOrderEvent(e, { queryClient, notify }));
+  }, [queryClient, notify]);
 
   useEffect(() => {
     if (!isUser) return;

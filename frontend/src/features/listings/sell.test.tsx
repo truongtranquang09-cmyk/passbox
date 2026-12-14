@@ -5,10 +5,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { API_BASE_URL } from '@/shared/api/client';
 import { setManualLocation } from '@/shared/lib/geo';
 import { mockUpload, setUploadImpl } from '@/shared/lib/upload';
-import { fakeListing } from '@/test/fixtures';
+import { fakeListing, page } from '@/test/fixtures';
 import { server } from '@/test/msw';
 import { loginAs, renderApp } from '@/test/utils';
-import { getMyListingIds, rememberListing } from './myListings';
 
 const url = (p: string) => `${API_BASE_URL}${p}`;
 
@@ -80,8 +79,10 @@ describe('đăng tin', () => {
           status: 201,
         });
       }),
-      http.get(url('/listings/LST-NEW'), () =>
-        HttpResponse.json(fakeListing({ listingId: 'LST-NEW', title: 'Áo khoác gió' })),
+      http.get(url('/users/me/listings'), () =>
+        HttpResponse.json(
+          page([fakeListing({ listingId: 'LST-NEW', title: 'Áo khoác gió', sellerId: 'USR-9' })]),
+        ),
       ),
     );
     const { router } = renderApp('/sell/new');
@@ -98,7 +99,6 @@ describe('đăng tin', () => {
       videoUrl: 'https://cdn.example/v.mp4',
       location: { lat: 21.1, lng: 105.9 },
     });
-    expect(getMyListingIds('USR-9')).toEqual(['LST-NEW']);
     expect(await screen.findByText('Áo khoác gió')).toBeInTheDocument();
   });
 
@@ -139,7 +139,7 @@ describe('đăng tin', () => {
     expect(alert).toBeInTheDocument();
   });
 
-  it('tải video lên (mô phỏng) hiện tên tệp; lỗi thì cho thử lại', async () => {
+  it('tải video lên hiện tên tệp; lỗi hiện thông báo và cho thử lại', async () => {
     loginAs();
     setManualLocation({ lat: 21, lng: 105.8 });
     let attempts = 0;
@@ -151,7 +151,7 @@ describe('đăng tin', () => {
     renderApp('/sell/new');
     const input = await screen.findByLabelText('Video vận hành (bắt buộc)');
     await userEvent.upload(input, new File(['x'], 'clip.mp4', { type: 'video/mp4' }));
-    expect(await screen.findByText('Tải lên thất bại.')).toBeInTheDocument();
+    expect(await screen.findByText('mạng lỗi')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
     expect(await screen.findByText('clip.mp4')).toBeInTheDocument();
     expect(attempts).toBe(2);
@@ -161,20 +161,18 @@ describe('đăng tin', () => {
 describe('Tin của tôi', () => {
   it('chỉ cho sửa và đóng khi tin chưa có đơn (OPEN); RESERVED bị vô hiệu', async () => {
     loginAs({ userId: 'USR-S' });
-    rememberListing('USR-S', 'L-OPEN');
-    rememberListing('USR-S', 'L-RES');
     server.use(
-      http.get(url('/listings/L-OPEN'), () =>
-        HttpResponse.json(fakeListing({ listingId: 'L-OPEN', title: 'Tin mở', sellerId: 'USR-S' })),
-      ),
-      http.get(url('/listings/L-RES'), () =>
+      http.get(url('/users/me/listings'), () =>
         HttpResponse.json(
-          fakeListing({
-            listingId: 'L-RES',
-            title: 'Tin đang đặt',
-            sellerId: 'USR-S',
-            status: 'RESERVED',
-          }),
+          page([
+            fakeListing({ listingId: 'L-OPEN', title: 'Tin mở', sellerId: 'USR-S' }),
+            fakeListing({
+              listingId: 'L-RES',
+              title: 'Tin đang đặt',
+              sellerId: 'USR-S',
+              status: 'RESERVED',
+            }),
+          ]),
         ),
       ),
     );
@@ -193,17 +191,18 @@ describe('Tin của tôi', () => {
 
   it('đóng tin gọi DELETE sau khi xác nhận', async () => {
     loginAs({ userId: 'USR-S' });
-    rememberListing('USR-S', 'L-OPEN');
     let deleted = false;
     server.use(
-      http.get(url('/listings/L-OPEN'), () =>
+      http.get(url('/users/me/listings'), () =>
         HttpResponse.json(
-          fakeListing({
-            listingId: 'L-OPEN',
-            title: 'Tin mở',
-            sellerId: 'USR-S',
-            status: deleted ? 'CLOSED' : 'OPEN',
-          }),
+          page([
+            fakeListing({
+              listingId: 'L-OPEN',
+              title: 'Tin mở',
+              sellerId: 'USR-S',
+              status: deleted ? 'CLOSED' : 'OPEN',
+            }),
+          ]),
         ),
       ),
       http.delete(url('/listings/L-OPEN'), () => {
@@ -221,10 +220,11 @@ describe('Tin của tôi', () => {
 
   it('server trả LISTING_RESERVED khi đóng thì giải thích trong hộp thoại', async () => {
     loginAs({ userId: 'USR-S' });
-    rememberListing('USR-S', 'L-OPEN');
     server.use(
-      http.get(url('/listings/L-OPEN'), () =>
-        HttpResponse.json(fakeListing({ listingId: 'L-OPEN', title: 'Tin mở', sellerId: 'USR-S' })),
+      http.get(url('/users/me/listings'), () =>
+        HttpResponse.json(
+          page([fakeListing({ listingId: 'L-OPEN', title: 'Tin mở', sellerId: 'USR-S' })]),
+        ),
       ),
       http.delete(url('/listings/L-OPEN'), () =>
         HttpResponse.json({ code: 'LISTING_RESERVED', message: 'x' }, { status: 409 }),

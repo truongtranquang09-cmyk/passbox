@@ -17,17 +17,18 @@ import { Stepper } from '@/shared/ui/Stepper';
 import { ErrorState, LoadingState } from '@/shared/ui/States';
 import { useToast } from '@/shared/ui/toast';
 import { useHubs, useListing } from '@/features/listings/hooks';
-import { getOffer, useOffers } from '@/features/offers/store';
+import { useMyOffers } from '@/features/offers/hooks';
+import type { Offer } from '@/features/offers/constants';
 import { useWallet } from '@/features/wallet/hooks';
 import {
   useCancelOrder,
   useCreateOrder,
+  useMyOrders,
   useOrder,
   usePayOrder,
   type HandoverType,
   type PaymentMethod,
 } from './hooks';
-import { rememberOrder, useOrderMemory } from './store';
 
 const STEPS = ['Giao nhận', 'Xác nhận', 'Phiếu đặt hàng', 'Thanh toán'] as const;
 const POLL_MS = 4000;
@@ -49,30 +50,58 @@ function Panel({ tone, children }: { tone: 'warn' | 'error' | 'info'; children: 
 /** /checkout/:offerId: giao nhận → xác nhận (tạo đơn) → phiếu đặt hàng → thanh toán. */
 export function CheckoutPage() {
   const { offerId = '' } = useParams();
-  const session = useSession();
-  const userId = session?.user.userId ?? '';
-  const memory = useOrderMemory(userId);
-  const orderId = memory.byOffer[offerId];
+  const offers = useMyOffers('BUYER');
+  const orders = useMyOrders('BUYER');
+  const offer = offers.data?.items.find((o) => o.offerId === offerId);
+  // Đơn đã tạo trước đó cho đề xuất này (kể cả sau khi tải lại trang) lấy từ server; đơn đã hủy thì bỏ qua.
+  const existing = orders.data?.items.find(
+    (o) => o.offerId === offerId && o.status !== 'CANCELLED',
+  );
+  const [createdId, setCreatedId] = useState<string | null>(null);
+  const orderId = createdId ?? existing?.orderId;
   const [showPay, setShowPay] = useState(false);
+  const loading = offers.isPending || orders.isPending;
+  const error = offers.error ?? orders.error;
 
   return (
     <div className="flex flex-col gap-4 p-4">
       <h1 className="text-xl font-semibold">Đặt hàng</h1>
       <Stepper steps={STEPS} current={orderId ? (showPay ? 3 : 2) : 0} />
-      {orderId ? (
+      {loading ? (
+        <LoadingState />
+      ) : error ? (
+        <ErrorState
+          error={error}
+          onRetry={() => {
+            void offers.refetch();
+            void orders.refetch();
+          }}
+        />
+      ) : !offer ? (
+        <Panel tone="error">
+          <p>Không tìm thấy đề xuất giá này trong tài khoản của bạn.</p>
+          <Link to="/offers" className="underline">
+            Xem đề xuất của tôi
+          </Link>
+        </Panel>
+      ) : orderId ? (
         <OrderSteps orderId={orderId} showPay={showPay} onContinue={() => setShowPay(true)} />
       ) : (
-        <ChooseAndConfirm offerId={offerId} userId={userId} />
+        <ChooseAndConfirm offer={offer} onCreated={setCreatedId} />
       )}
     </div>
   );
 }
 
-function ChooseAndConfirm({ offerId, userId }: { offerId: string; userId: string }) {
+function ChooseAndConfirm({
+  offer,
+  onCreated,
+}: {
+  offer: Offer;
+  onCreated: (orderId: string) => void;
+}) {
   const session = useSession();
-  const offers = useOffers(userId);
-  const offer = getOffer(userId, offerId) ?? offers[offerId];
-  const listing = useListing(offer?.listingId, { silent: true });
+  const listing = useListing(offer.listingId, { silent: true });
   const create = useCreateOrder();
   const [handover, setHandover] = useState<HandoverType>('HUB');
   const [hubId, setHubId] = useState<string | null>(null);
@@ -88,11 +117,9 @@ function ChooseAndConfirm({ offerId, userId }: { offerId: string; userId: string
 
   function submit() {
     create.mutate(
-      { offerId, handoverType: handover, ...(handover === 'HUB' && hubId ? { hubId } : {}) },
+      { offerId: offer.offerId, handoverType: handover, ...(handover === 'HUB' && hubId ? { hubId } : {}) },
       {
-        onSuccess: (res) => {
-          if (userId) rememberOrder(userId, res.orderId, offerId);
-        },
+        onSuccess: (res) => onCreated(res.orderId),
         onError: (e) => {
           if (e instanceof ApiError && e.code === 'P2P_NOT_ALLOWED') {
             setP2pBlocked(true);

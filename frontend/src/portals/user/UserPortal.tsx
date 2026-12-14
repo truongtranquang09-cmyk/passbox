@@ -14,6 +14,8 @@ import { SwapPage } from '@/features/swap/SwapPage';
 import { WantedFormPage, WantedPage } from '@/features/wanted/WantedPages';
 import { OrderPage } from '@/features/orders/OrderPage';
 import { OrdersPage } from '@/features/orders/OrdersPage';
+import { OffersPage } from '@/features/offers/OffersPage';
+import { useMyOffers } from '@/features/offers/hooks';
 import { KycPage } from '@/features/kyc/KycPage';
 import { MePage } from '@/features/profile/MePage';
 import { WalletPage } from '@/features/wallet/WalletPage';
@@ -23,8 +25,23 @@ const NAV = [
   { to: '/sell', label: 'Đăng bán' },
   { to: '/wallet', label: 'Ví' },
   { to: '/orders', label: 'Đơn hàng' },
+  { to: '/offers', label: 'Đề xuất' },
   { to: '/me', label: 'Tôi' },
 ] as const;
+
+/** Số đề xuất đang chờ chính người dùng phản hồi, gộp cả hai vai trò và bỏ trùng theo offerId. */
+function usePendingOfferCount(): number {
+  const session = useSession();
+  const buyer = useMyOffers('BUYER', undefined, { enabled: !!session });
+  const seller = useMyOffers('SELLER', undefined, { enabled: !!session });
+  if (!session) return 0;
+  const userId = session.user.userId;
+  return new Set(
+    [...(buyer.data?.items ?? []), ...(seller.data?.items ?? [])]
+      .filter((o) => o.status === 'PENDING' && o.responderId === userId)
+      .map((o) => o.offerId),
+  ).size;
+}
 
 function KycBanner() {
   const session = useSession();
@@ -41,6 +58,7 @@ function KycBanner() {
 }
 
 function UserLayout() {
+  const pendingOffers = usePendingOfferCount();
   return (
     <div className="mx-auto flex min-h-dvh max-w-2xl flex-col bg-white">
       <header className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-200 bg-white px-4">
@@ -65,12 +83,20 @@ function UserLayout() {
                 end={'end' in n ? n.end : false}
                 className={({ isActive }) =>
                   cn(
-                    'flex min-h-14 items-center justify-center text-xs font-medium',
+                    'relative flex min-h-14 items-center justify-center text-xs font-medium',
                     isActive ? 'text-emerald-700' : 'text-slate-500',
                   )
                 }
               >
                 {n.label}
+                {n.to === '/offers' && pendingOffers > 0 && (
+                  <span
+                    aria-label={`${pendingOffers} đề xuất chờ phản hồi`}
+                    className="absolute top-2 right-1/2 translate-x-5 rounded-full bg-red-600 px-1.5 text-[10px] font-bold text-white"
+                  >
+                    {pendingOffers}
+                  </span>
+                )}
               </NavLink>
             </li>
           ))}
@@ -93,6 +119,7 @@ export function Component() {
           <Route path="kyc" element={<KycPage />} />
           <Route path="me" element={<MePage />} />
           <Route path="orders" element={<OrdersPage />} />
+          <Route path="offers" element={<OffersPage />} />
           <Route path="orders/:id" element={<OrderPage />} />
           <Route path="orders/:id/dispute" element={<DisputePage />} />
           <Route path="orders/:id/review" element={<ReviewPage />} />

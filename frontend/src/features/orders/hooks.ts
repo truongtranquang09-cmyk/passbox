@@ -13,10 +13,58 @@ function releaseOnClientError(intent: string, e: unknown): void {
 }
 
 export type Order = components['schemas']['OrderDto'];
+export type OrderRole = 'BUYER' | 'SELLER';
+export type OrderStatus = components['schemas']['OrderStatus'];
 export type HandoverType = components['schemas']['HandoverType'];
 export type PaymentMethod = components['schemas']['PaymentMethod'];
 
 export const orderKey = (id: string) => ['order', id] as const;
+
+export const myOrdersKey = (role: OrderRole, status?: OrderStatus) =>
+  ['orders', role, status ?? 'ALL'] as const;
+
+export function useMyOrders(
+  role: OrderRole,
+  status?: OrderStatus,
+  opts: { enabled?: boolean } = {},
+) {
+  return useQuery({
+    queryKey: myOrdersKey(role, status),
+    enabled: opts.enabled ?? true,
+    queryFn: () =>
+      unwrap(
+        api.GET('/orders', {
+          params: { query: { role, ...(status ? { status } : {}), size: 100 } },
+        }),
+      ),
+  });
+}
+
+/** Đơn tại đúng Hub của nhân viên, tự làm mới để bảng điều phối bám trạng thái thực. */
+export function useHubOrders(status?: OrderStatus, refetchInterval: number | false = 4000) {
+  return useQuery({
+    queryKey: ['hubOrders', status ?? 'ALL'],
+    refetchInterval,
+    queryFn: () =>
+      unwrap(
+        api.GET('/hub/orders', {
+          params: { query: { ...(status ? { status } : {}), size: 100 } },
+        }),
+      ),
+  });
+}
+
+/** Mã nhận hàng chỉ người mua xem được; server trả 403 cho mọi vai trò khác. */
+export function usePickupCode(orderId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['pickupCode', orderId],
+    enabled,
+    retry: false,
+    meta: { silent: true },
+    queryFn: () =>
+      unwrap(api.GET('/orders/{id}/pickup-code', { params: { path: { id: orderId } } })),
+  });
+}
 
 export function useOrder(id: string | undefined, refetchInterval: number | false = false) {
   return useQuery({
@@ -29,6 +77,7 @@ export function useOrder(id: string | undefined, refetchInterval: number | false
 
 /** Tạo đơn bắt đầu đếm 15 phút và khóa tin, nên luôn kèm Idempotency-Key theo offerId. */
 export function useCreateOrder() {
+  const qc = useQueryClient();
   return useMutation({
     meta: { silent: true },
     mutationFn: async (v: { offerId: string; handoverType: HandoverType; hubId?: string }) => {
@@ -50,6 +99,10 @@ export function useCreateOrder() {
         releaseOnClientError(intent, e);
         throw e;
       }
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['orders'] });
+      void qc.invalidateQueries({ queryKey: ['listings'] });
     },
   });
 }
@@ -75,7 +128,10 @@ export function usePayOrder(orderId: string) {
         throw e;
       }
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: orderKey(orderId) }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: orderKey(orderId) });
+      void qc.invalidateQueries({ queryKey: ['orders'] });
+    },
   });
 }
 
@@ -88,6 +144,7 @@ export function useCancelOrder(orderId: string) {
     onSuccess: (order) => {
       qc.setQueryData(orderKey(orderId), order);
       void qc.invalidateQueries({ queryKey: ['listings'] });
+      void qc.invalidateQueries({ queryKey: ['orders'] });
     },
   });
 }

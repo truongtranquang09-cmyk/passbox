@@ -31,7 +31,7 @@ orderStateMachine:
       event: CREATE_ORDER
       trigger: "POST /v1/orders (UC13)"
       guard: "Offer.status == ACCEPTED && now <= Offer.orderDeadline && Listing chưa có Order đang xử lý && buyer.ekycStatus == VERIFIED && (handoverType == HUB ? Hub.status == ACTIVE && có StorageSlot FREE khớp sizeClass : buyer.creditScore >= 50 && seller.creditScore >= 50)"
-      action: "Tạo Order; tính agreedPrice + platformFee + vat = totalAmount; đặt paymentExpiresAt = now + 15m"
+      action: "Tạo Order; Offer -> CONSUMED; tính agreedPrice + platformFee + vat = totalAmount; đặt paymentExpiresAt = now + 15m"
       to: PENDING_PAYMENT
 
     - id: ORD-T02
@@ -229,8 +229,8 @@ orderStateMachine:
 
 offerStateMachine:
   source: "Bảng 4.3 (Offer), QT05, Mục 4.2.1"
-  states: [PENDING, ACCEPTED, DECLINED, COUNTERED, EXPIRED]
-  terminalStates: [DECLINED, COUNTERED, EXPIRED]
+  states: [PENDING, ACCEPTED, DECLINED, COUNTERED, EXPIRED, CONSUMED]
+  terminalStates: [DECLINED, COUNTERED, EXPIRED, CONSUMED]
   transitions:
     - from: null
       event: CREATE_OFFER
@@ -262,6 +262,13 @@ offerStateMachine:
       guard: "now > orderDeadline && chưa tạo Order"
       action: "Hết hạn đặt hàng; mở lại quyền chấp nhận Offer khác"
       to: EXPIRED
+    - from: ACCEPTED
+      event: ORDER_CREATED
+      trigger: "POST /v1/orders"
+      guard: "Offer.status == ACCEPTED && buyer sở hữu Offer && đơn được tạo thành công"
+      action: "Đóng Offer thành CONSUMED trong cùng transaction; giải phóng unique index ACCEPTED của listing"
+      to: CONSUMED
+      x-decision: "D-24"
 
 disputeStateMachine:
   source: "Bảng 4.3 (Dispute), Bảng 3.20–3.21 (UC20), Mục 5.2.3f"

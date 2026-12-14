@@ -799,8 +799,13 @@ export interface components {
         ListingStatus: "OPEN" | "RESERVED" | "SOLD" | "CLOSED";
         /** @enum {string} */
         WantedRequestStatus: "OPEN" | "FULFILLED" | "CLOSED";
-        /** @enum {string} */
-        OfferStatus: "PENDING" | "ACCEPTED" | "DECLINED" | "COUNTERED" | "EXPIRED";
+        /**
+         * @description `CONSUMED` đánh dấu Offer đã sinh Order. Offer `CONSUMED` không còn dùng để tạo đơn và
+         *     không chiếm unique index `uq_offers_one_accepted_per_listing`, nhờ đó tin đăng có thể
+         *     thương lượng lại sau khi đơn kết thúc.
+         * @enum {string}
+         */
+        OfferStatus: "PENDING" | "ACCEPTED" | "DECLINED" | "COUNTERED" | "EXPIRED" | "CONSUMED";
         /** @enum {string} */
         OfferAction: "ACCEPT" | "DECLINE" | "COUNTER";
         /** @enum {string} */

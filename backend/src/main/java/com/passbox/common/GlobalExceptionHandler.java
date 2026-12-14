@@ -15,6 +15,7 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -67,6 +68,13 @@ public class GlobalExceptionHandler {
         return ResponseEntity
             .status(ErrorCode.FORBIDDEN.getHttpStatus())
             .body(new ErrorResponse(ErrorCode.FORBIDDEN, "Không đủ quyền truy cập"));
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ErrorResponse> handleNoResource(NoResourceFoundException ex) {
+        return ResponseEntity
+            .status(ErrorCode.NOT_FOUND.getHttpStatus())
+            .body(new ErrorResponse(ErrorCode.NOT_FOUND, "Không tìm thấy tài nguyên"));
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)

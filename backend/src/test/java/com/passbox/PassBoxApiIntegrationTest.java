@@ -4,8 +4,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.passbox.config.PassBoxProperties;
 import com.passbox.domain.entity.Handover;
+import com.passbox.domain.enums.OfferStatus;
 import com.passbox.integration.payment.MockVietQrPaymentGateway;
 import com.passbox.repository.HandoverRepository;
+import com.passbox.repository.OfferRepository;
 import com.passbox.scheduler.TimerService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,6 +38,7 @@ class PassBoxApiIntegrationTest {
     @Autowired private ObjectMapper objectMapper;
     @Autowired private PassBoxProperties properties;
     @Autowired private HandoverRepository handoverRepository;
+    @Autowired private OfferRepository offerRepository;
     @Autowired private TimerService timerService;
 
     private String login(String phone, String password) throws Exception {
@@ -384,6 +387,80 @@ class PassBoxApiIntegrationTest {
                 .content("{\"stars\":5,\"comment\":\"Xu ly tranh chap minh bach\"}"))
             .andExpect(status().isCreated())
             .andExpect(jsonPath("$.stars").value(5));
+    }
+
+    @Test
+    void offerIsConsumedByOrderAndListingCanBeRenegotiatedAfterCancel() throws Exception {
+        String sellerToken = login("0901000005", "PassBox@2026");
+        String buyerToken = login("0901000004", "PassBox@2026");
+
+        MvcResult lstRes = mockMvc.perform(post("/v1/listings")
+                .header("Authorization", "Bearer " + sellerToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {
+                      "category": "OTHER",
+                      "title": "Ke sach go nho",
+                      "description": "Ke sach con tot",
+                      "price": 200000,
+                      "wearPercent": 10,
+                      "accessories": "Khong",
+                      "sizeClass": "S",
+                      "videoUrl": "https://minio.local/ke.mp4",
+                      "location": {"lat": 21.0045, "lng": 105.8431}
+                    }
+                    """))
+            .andExpect(status().isCreated())
+            .andReturn();
+        String listingId = objectMapper.readTree(lstRes.getResponse().getContentAsString()).get("listingId").asText();
+
+        String firstOfferId = acceptOffer(listingId, buyerToken, sellerToken, 180000);
+        String firstOrderId = createHubOrder(buyerToken, firstOfferId, "idem-consumed-order-001");
+        assertThat(offerRepository.findById(firstOfferId).orElseThrow().getStatus())
+            .isEqualTo(OfferStatus.CONSUMED);
+
+        mockMvc.perform(post("/v1/orders/" + firstOrderId + "/cancel")
+                .header("Authorization", "Bearer " + buyerToken))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("CANCELLED"));
+
+        // Index ACCEPTED đã được giải phóng nên Offer mới trên cùng listing vẫn được chấp nhận.
+        String secondOfferId = acceptOffer(listingId, buyerToken, sellerToken, 190000);
+        String secondOrderId = createHubOrder(buyerToken, secondOfferId, "idem-consumed-order-002");
+        assertThat(secondOrderId).isNotEqualTo(firstOrderId);
+        assertThat(offerRepository.findById(secondOfferId).orElseThrow().getStatus())
+            .isEqualTo(OfferStatus.CONSUMED);
+        assertThat(offerRepository.findById(firstOfferId).orElseThrow().getStatus())
+            .isEqualTo(OfferStatus.CONSUMED);
+    }
+
+    private String acceptOffer(String listingId, String buyerToken, String sellerToken, long price)
+        throws Exception {
+        MvcResult offer = mockMvc.perform(post("/v1/listings/" + listingId + "/offers")
+                .header("Authorization", "Bearer " + buyerToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"price\":" + price + "}"))
+            .andExpect(status().isCreated())
+            .andReturn();
+        String offerId = objectMapper.readTree(offer.getResponse().getContentAsString()).get("offerId").asText();
+        mockMvc.perform(post("/v1/offers/" + offerId + "/respond")
+                .header("Authorization", "Bearer " + sellerToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"action\":\"ACCEPT\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("ACCEPTED"));
+        return offerId;
+    }
+
+    private String createHubOrder(String buyerToken, String offerId, String idempotencyKey) throws Exception {
+        MvcResult res = mockMvc.perform(post("/v1/orders")
+                .header("Authorization", "Bearer " + buyerToken)
+                .header("Idempotency-Key", idempotencyKey)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"offerId\":\"" + offerId + "\",\"handoverType\":\"HUB\",\"hubId\":\"HUB-0007\"}"))
+            .andExpect(status().isCreated())
+            .andReturn();
+        return objectMapper.readTree(res.getResponse().getContentAsString()).get("orderId").asText();
     }
 
     @Test

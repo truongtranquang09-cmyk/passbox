@@ -7,10 +7,14 @@ import com.passbox.domain.enums.DisputeStatus;
 import com.passbox.domain.enums.HandoverType;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 @Service
@@ -37,15 +41,19 @@ public class OrderNotificationService {
     }
 
     public void notifyPickupReady(Order order, String hubId, String pickupCode) {
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("event", "PICKUP_READY");
-        payload.put("orderId", order.getOrderId());
-        payload.put("hubId", hubId);
-        payload.put("pickupCode", pickupCode);
-        payload.put("buyerDeadline", order.getBuyerDeadline());
-        payload.put("timestamp", Instant.now(clock));
-        sendToUser(order.getBuyerId(), payload);
-        sendToUser(order.getSellerId(), payload);
+        Map<String, Object> buyerPayload = new LinkedHashMap<>();
+        buyerPayload.put("event", "PICKUP_READY");
+        buyerPayload.put("orderId", order.getOrderId());
+        buyerPayload.put("hubId", hubId);
+        buyerPayload.put("pickupCode", pickupCode);
+        buyerPayload.put("buyerDeadline", order.getBuyerDeadline());
+        buyerPayload.put("timestamp", Instant.now(clock));
+        sendAfterCommit(order.getBuyerId(), buyerPayload);
+
+        // Người bán chỉ cần biết hàng đã nhập kho; mã nhận hàng chỉ dành cho người mua.
+        Map<String, Object> sellerPayload = new LinkedHashMap<>(buyerPayload);
+        sellerPayload.remove("pickupCode");
+        sendAfterCommit(order.getSellerId(), sellerPayload);
     }
 
     public void notifyOrderInspecting(Order order) {
@@ -154,13 +162,35 @@ public class OrderNotificationService {
     }
 
     private void sendToParties(Order order, Map<String, Object> payload) {
-        sendToUser(order.getBuyerId(), payload);
-        sendToUser(order.getSellerId(), payload);
+        List<String> recipients = new ArrayList<>(2);
+        recipients.add(order.getBuyerId());
+        recipients.add(order.getSellerId());
+        sendAfterCommit(recipients, payload);
     }
 
-    private void sendToUser(String userId, Map<String, Object> payload) {
+    /**
+     * Chỉ gửi sau khi transaction commit: người nhận sự kiện rồi gọi lại REST phải thấy trạng thái mới.
+     * Nếu không có transaction (ví dụ job không mở transaction) thì gửi ngay.
+     */
+    private void sendAfterCommit(String userId, Map<String, Object> payload) {
         if (userId != null) {
-            messagingTemplate.convertAndSendToUser(userId, USER_ORDERS_DEST, payload);
+            sendAfterCommit(List.of(userId), payload);
+        }
+    }
+
+    private void sendAfterCommit(List<String> userIds, Map<String, Object> payload) {
+        Runnable send = () -> userIds.stream()
+            .filter(id -> id != null)
+            .forEach(id -> messagingTemplate.convertAndSendToUser(id, USER_ORDERS_DEST, payload));
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    send.run();
+                }
+            });
+        } else {
+            send.run();
         }
     }
 }

@@ -14,6 +14,7 @@ export const OFFER_STATUS_LABEL: Record<OfferStatus, string> = {
   DECLINED: 'Đã bị từ chối',
   COUNTERED: 'Đã có đề xuất ngược',
   EXPIRED: 'Đã hết hạn',
+  CONSUMED: 'Đã tạo đơn hàng',
 };
 
 export const OFFER_ACTION_LABEL: Record<OfferAction, string> = {

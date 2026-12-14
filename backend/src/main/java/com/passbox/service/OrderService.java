@@ -18,6 +18,7 @@ import com.passbox.domain.enums.OrderStatus;
 import com.passbox.domain.enums.SlotStatus;
 import com.passbox.domain.enums.UserRole;
 import com.passbox.domain.enums.WantedRequestStatus;
+import com.passbox.domain.statemachine.OfferStateMachine;
 import com.passbox.domain.statemachine.OrderStateMachine;
 import com.passbox.dto.OrderDisputeDtos.CreateOrderRequest;
 import com.passbox.dto.OrderDisputeDtos.CreateOrderResponse;
@@ -60,6 +61,7 @@ public class OrderService {
     private final FeeService feeService;
     private final CreditScoreService creditScoreService;
     private final OrderStateMachine orderStateMachine;
+    private final OfferStateMachine offerStateMachine;
     private final OrderNotificationService notificationService;
     private final Clock clock;
 
@@ -76,6 +78,7 @@ public class OrderService {
         FeeService feeService,
         CreditScoreService creditScoreService,
         OrderStateMachine orderStateMachine,
+        OfferStateMachine offerStateMachine,
         OrderNotificationService notificationService,
         Clock clock
     ) {
@@ -91,6 +94,7 @@ public class OrderService {
         this.feeService = feeService;
         this.creditScoreService = creditScoreService;
         this.orderStateMachine = orderStateMachine;
+        this.offerStateMachine = offerStateMachine;
         this.notificationService = notificationService;
         this.clock = clock;
     }
@@ -186,6 +190,12 @@ public class OrderService {
             handover.setQrToken(IdGenerator.nextQrToken());
         }
         handoverRepository.save(handover);
+
+        // Offer đã sinh Order thì đóng vòng đời; index uq_offers_one_accepted_per_listing được giải phóng
+        // để tin đăng có thể thương lượng lại nếu đơn này kết thúc.
+        offerStateMachine.assertTransition(offer.getStatus(), OfferStatus.CONSUMED);
+        offer.setStatus(OfferStatus.CONSUMED);
+        offerRepository.save(offer);
 
         if (offer.getWantedRequestId() != null) {
             wantedRequestRepository.findById(offer.getWantedRequestId()).ifPresent(wr -> {

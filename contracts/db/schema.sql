@@ -182,7 +182,7 @@ CREATE TABLE offers (
     buyer_round_count  INTEGER NOT NULL DEFAULT 0 CHECK (buyer_round_count >= 0 AND buyer_round_count <= 3),
     seller_round_count INTEGER NOT NULL DEFAULT 0 CHECK (seller_round_count >= 0 AND seller_round_count <= 3),
     status             VARCHAR(32) NOT NULL DEFAULT 'PENDING'
-                       CHECK (status IN ('PENDING', 'ACCEPTED', 'DECLINED', 'COUNTERED', 'EXPIRED')),
+                       CHECK (status IN ('PENDING', 'ACCEPTED', 'DECLINED', 'COUNTERED', 'EXPIRED', 'CONSUMED')),
     created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     expires_at         TIMESTAMPTZ NOT NULL,
     order_deadline     TIMESTAMPTZ,

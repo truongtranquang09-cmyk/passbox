@@ -8,6 +8,7 @@ import io.jsonwebtoken.Claims;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
+import org.springframework.messaging.MessagingException;
 import org.springframework.messaging.simp.config.ChannelRegistration;
 import org.springframework.messaging.simp.config.MessageBrokerRegistry;
 import org.springframework.messaging.simp.stomp.StompCommand;
@@ -54,22 +55,24 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                 StompHeaderAccessor accessor = MessageHeaderAccessor.getAccessor(message, StompHeaderAccessor.class);
                 if (accessor != null && StompCommand.CONNECT.equals(accessor.getCommand())) {
                     String authHeader = accessor.getFirstNativeHeader("Authorization");
-                    if (authHeader != null && authHeader.startsWith("Bearer ")) {
-                        String token = authHeader.substring(7).trim();
-                        try {
-                            Claims claims = jwtService.parseAndValidate(token, JwtService.TOKEN_TYPE_ACCESS);
-                            User user = userRepository.findById(claims.getSubject()).orElse(null);
-                            if (user != null && user.isActive()) {
-                                Principal principal = new UsernamePasswordAuthenticationToken(
-                                    user.getUserId(),
-                                    null,
-                                    List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole().name()))
-                                );
-                                accessor.setUser(principal);
-                            }
-                        } catch (ApiException ignored) {
-                            // Unauthenticated STOMP CONNECT
-                        }
+                    if (authHeader == null || !authHeader.startsWith("Bearer ")) {
+                        throw new MessagingException("STOMP CONNECT thiếu Bearer token");
+                    }
+                    String token = authHeader.substring(7).trim();
+                    try {
+                        Claims claims = jwtService.parseAndValidate(token, JwtService.TOKEN_TYPE_ACCESS);
+                        User user = userRepository.findById(claims.getSubject())
+                            .filter(User::isActive)
+                            .orElseThrow(() -> new MessagingException("Tài khoản không tồn tại hoặc đã bị khóa"));
+                        Principal principal = new UsernamePasswordAuthenticationToken(
+                            user.getUserId(),
+                            null,
+                            List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole().name()))
+                        );
+                        accessor.setUser(principal);
+                    } catch (ApiException ex) {
+                        // Token hết hạn/không hợp lệ: đóng kết nối bằng STOMP ERROR để client làm mới token.
+                        throw new MessagingException(ex.getMessage(), ex);
                     }
                 }
                 return message;

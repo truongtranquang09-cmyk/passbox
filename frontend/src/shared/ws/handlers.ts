@@ -16,7 +16,8 @@ export interface HandlerDeps {
  * WebSocket chỉ là tín hiệu: lưu phần dữ liệu REST không có, rồi làm mới đơn bằng REST và báo người dùng.
  */
 export function handleOrderEvent(e: PassBoxWsOrderEvent, deps: HandlerDeps): void {
-  if (e.event === 'PICKUP_READY') storePickupCode(e.orderId, e.pickupCode);
+  // Người bán cũng nhận PICKUP_READY nhưng không có mã; chỉ lưu khi có mã (người mua).
+  if (e.event === 'PICKUP_READY' && e.pickupCode) storePickupCode(e.orderId, e.pickupCode);
   if (e.event === 'ORDER_DISPUTED') {
     mergeStoredDispute(e.orderId, {
       disputeId: e.disputeId,

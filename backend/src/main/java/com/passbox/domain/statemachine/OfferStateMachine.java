@@ -22,10 +22,11 @@ public class OfferStateMachine {
             OfferStatus.COUNTERED,
             OfferStatus.EXPIRED
         ));
-        ALLOWED.put(OfferStatus.ACCEPTED, EnumSet.of(OfferStatus.EXPIRED));
+        ALLOWED.put(OfferStatus.ACCEPTED, EnumSet.of(OfferStatus.EXPIRED, OfferStatus.CONSUMED));
         ALLOWED.put(OfferStatus.DECLINED, EnumSet.noneOf(OfferStatus.class));
         ALLOWED.put(OfferStatus.COUNTERED, EnumSet.noneOf(OfferStatus.class));
         ALLOWED.put(OfferStatus.EXPIRED, EnumSet.noneOf(OfferStatus.class));
+        ALLOWED.put(OfferStatus.CONSUMED, EnumSet.noneOf(OfferStatus.class));
     }
 
     public boolean canTransition(OfferStatus from, OfferStatus to) {

@@ -79,7 +79,9 @@ components:
       messageId: PickupReadyEvent
       name: PICKUP_READY
       title: Hàng đã nhập kho Hub và sẵn sàng để người mua nhận
-      summary: Đẩy tới người mua kèm pickupCode sau khi Hub check-in thành công (Mục 5.2.3g)
+      summary: |
+        Đẩy tới cả người mua và người bán sau khi Hub check-in thành công (Mục 5.2.3g).
+        `pickupCode` chỉ gửi cho người mua; bản gửi người bán lược bỏ trường này.
       contentType: application/json
       payload:
         $ref: '#/components/schemas/PickupReadyPayload'
@@ -199,7 +201,7 @@ components:
 
     PickupReadyPayload:
       type: object
-      required: [event, orderId, pickupCode, buyerDeadline]
+      required: [event, orderId, buyerDeadline]
       properties:
         event:
           type: string
@@ -210,6 +212,7 @@ components:
           type: string
         pickupCode:
           type: string
+          description: Chỉ có trong bản gửi người mua (userId == Order.buyerId); bản gửi người bán không chứa trường này.
         buyerDeadline:
           type: string
           format: date-time

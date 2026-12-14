@@ -44,7 +44,8 @@ export interface PickupReadyEvent {
   event: 'PICKUP_READY';
   orderId: string;
   hubId?: string;
-  pickupCode: string;
+  /** Chỉ có trong bản gửi người mua; bản gửi người bán lược bỏ trường này. */
+  pickupCode?: string;
   buyerDeadline: string;
   timestamp?: string;
 }

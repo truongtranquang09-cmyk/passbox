@@ -20,9 +20,12 @@ services:
       retries: 10
 
   minio:
-    image: minio/minio:latest
+    # chainguard/minio có cùng API MinIO nhưng pull được ở mọi môi trường dev;
+    # image chính thức minio/minio:latest có thể bị chặn ở một số máy.
+    image: chainguard/minio:latest
     container_name: passbox-minio
     restart: unless-stopped
+    user: root
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: passbox_minio
@@ -33,7 +36,7 @@ services:
     volumes:
       - passbox_minio_data:/data
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      test: ["CMD", "mc", "ready", "local"]
       interval: 10s
       timeout: 5s
       retries: 5

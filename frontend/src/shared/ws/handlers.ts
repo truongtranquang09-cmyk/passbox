@@ -56,7 +56,16 @@ export function handleOrderEvent(e: PassBoxWsOrderEvent, deps: HandlerDeps): voi
     mergeStoredResult(e.orderId, { buyerCreditDelta: e.buyerCreditDelta });
   }
 
-  void deps.queryClient.invalidateQueries({ queryKey: ['order', e.orderId] });
+  if ('orderId' in e) {
+    void deps.queryClient.invalidateQueries({ queryKey: ['order', e.orderId] });
+    void deps.queryClient.invalidateQueries({ queryKey: ['orders'] });
+  }
+  if (e.event === 'OFFER_RECEIVED' || e.event === 'OFFER_RESPONDED') {
+    void deps.queryClient.invalidateQueries({ queryKey: ['offers'] });
+  }
+  if (e.event === 'ORDER_CREATED') {
+    void deps.queryClient.invalidateQueries({ queryKey: ['orders'] });
+  }
   void deps.queryClient.invalidateQueries({ queryKey: ['wallet'] });
   const n = describeOrderEvent(e);
   deps.notify(n.title, n.tone);
@@ -65,5 +74,7 @@ export function handleOrderEvent(e: PassBoxWsOrderEvent, deps: HandlerDeps): voi
 /** Sau khi nối lại, có thể đã lỡ sự kiện: làm mới mọi đơn đang mở. */
 export function refreshAfterReconnect(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: ['order'] });
+  void queryClient.invalidateQueries({ queryKey: ['orders'] });
+  void queryClient.invalidateQueries({ queryKey: ['offers'] });
   void queryClient.invalidateQueries({ queryKey: ['wallet'] });
 }

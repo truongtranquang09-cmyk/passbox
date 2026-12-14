@@ -156,6 +156,12 @@ public final class OrderDisputeDtos {
         }
     }
 
+    public record PickupCodeResponse(
+        String orderId,
+        String pickupCode,
+        Instant buyerDeadline
+    ) {}
+
     public record OrderPaymentRequest(
         @NotNull PaymentMethod method
     ) {}

@@ -1,5 +1,8 @@
 package com.passbox.controller;
 
+import com.passbox.common.PageResponse;
+import com.passbox.domain.enums.OfferStatus;
+import com.passbox.domain.enums.OrderStatus;
 import com.passbox.domain.enums.PaymentMethod;
 import com.passbox.dto.IdentityWalletDtos.PaymentInitResponse;
 import com.passbox.dto.OrderDisputeDtos.*;
@@ -44,6 +47,19 @@ public class OrderEscrowController {
             .body(offerService.createOffer(SecurityUtils.currentUserId(), id, body));
     }
 
+    @GetMapping("/offers")
+    @PreAuthorize("hasRole('USER')")
+    public ResponseEntity<PageResponse<OfferDto>> listMyOffers(
+        @RequestParam(defaultValue = "BUYER") String role,
+        @RequestParam(required = false) OfferStatus status,
+        @RequestParam(defaultValue = "0") int page,
+        @RequestParam(defaultValue = "20") int size
+    ) {
+        return ResponseEntity.ok(offerService.listMyOffers(
+            SecurityUtils.currentUserId(), role, status, page, size
+        ));
+    }
+
     @PostMapping("/offers/{id}/respond")
     @PreAuthorize("hasRole('USER')")
     public ResponseEntity<OfferDto> respondToOffer(
@@ -61,6 +77,19 @@ public class OrderEscrowController {
     ) {
         return ResponseEntity.status(HttpStatus.CREATED)
             .body(orderService.createOrder(SecurityUtils.currentUserId(), body, idempotencyKey));
+    }
+
+    @GetMapping("/orders")
+    @PreAuthorize("hasRole('USER')")
+    public ResponseEntity<PageResponse<OrderDto>> listMyOrders(
+        @RequestParam(defaultValue = "BUYER") String role,
+        @RequestParam(required = false) OrderStatus status,
+        @RequestParam(defaultValue = "0") int page,
+        @RequestParam(defaultValue = "20") int size
+    ) {
+        return ResponseEntity.ok(orderService.listMyOrders(
+            SecurityUtils.currentUserId(), role, status, page, size
+        ));
     }
 
     @GetMapping("/orders/{id}")

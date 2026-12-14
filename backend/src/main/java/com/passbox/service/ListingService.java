@@ -21,6 +21,8 @@ import com.passbox.repository.UserRepository;
 import com.passbox.security.SecurityUtils;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -132,6 +134,24 @@ public class ListingService {
             .toList();
 
         return new PageResponse<>(items, rows.getNumber(), rows.getSize(), rows.getTotalElements(), rows.getTotalPages());
+    }
+
+    /** Tin đăng của chính người bán đang đăng nhập. */
+    public PageResponse<ListingDto> listMyListings(
+        String sellerId,
+        ListingStatus status,
+        int page,
+        int size
+    ) {
+        Pageable pageable = PageRequest.of(
+            Math.max(page, 0),
+            Math.min(Math.max(size, 1), 100),
+            Sort.by(Sort.Direction.DESC, "createdAt")
+        );
+        Page<Listing> result = status == null
+            ? listingRepository.findBySellerId(sellerId, pageable)
+            : listingRepository.findBySellerIdAndStatus(sellerId, status, pageable);
+        return PageResponse.from(result, listing -> ListingDto.from(listing, null));
     }
 
     public ListingDto getListing(String listingId) {

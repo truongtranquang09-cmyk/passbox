@@ -3,6 +3,8 @@ package com.passbox.repository;
 import com.passbox.domain.entity.Order;
 import com.passbox.domain.enums.OrderStatus;
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -38,4 +40,30 @@ public interface OrderRepository extends JpaRepository<Order, String> {
     List<Order> findByStatusAndReturnDeadlineBefore(OrderStatus status, Instant now);
 
     List<Order> findByStatusAndEvidenceReturnDeadlineBefore(OrderStatus status, Instant now);
+
+    Page<Order> findByBuyerId(String buyerId, Pageable pageable);
+
+    Page<Order> findByBuyerIdAndStatus(String buyerId, OrderStatus status, Pageable pageable);
+
+    Page<Order> findBySellerId(String sellerId, Pageable pageable);
+
+    Page<Order> findBySellerIdAndStatus(String sellerId, OrderStatus status, Pageable pageable);
+
+    @Query("""
+        SELECT o FROM Order o, Handover h
+        WHERE h.orderId = o.orderId AND h.hubId = :hubId
+        ORDER BY o.createdAt DESC
+        """)
+    Page<Order> findHubOrders(@Param("hubId") String hubId, Pageable pageable);
+
+    @Query("""
+        SELECT o FROM Order o, Handover h
+        WHERE h.orderId = o.orderId AND h.hubId = :hubId AND o.status = :status
+        ORDER BY o.createdAt DESC
+        """)
+    Page<Order> findHubOrdersByStatus(
+        @Param("hubId") String hubId,
+        @Param("status") OrderStatus status,
+        Pageable pageable
+    );
 }

@@ -1,10 +1,12 @@
 package com.passbox.websocket;
 
 import com.passbox.domain.entity.Dispute;
+import com.passbox.domain.entity.Offer;
 import com.passbox.domain.entity.Order;
 import com.passbox.domain.enums.DisputeDecision;
 import com.passbox.domain.enums.DisputeStatus;
 import com.passbox.domain.enums.HandoverType;
+import com.passbox.domain.enums.OfferAction;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -28,6 +30,48 @@ public class OrderNotificationService {
     public OrderNotificationService(SimpMessagingTemplate messagingTemplate, Clock clock) {
         this.messagingTemplate = messagingTemplate;
         this.clock = clock;
+    }
+
+    public void notifyOfferReceived(Offer offer) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("event", "OFFER_RECEIVED");
+        payload.put("offerId", offer.getOfferId());
+        payload.put("listingId", offer.getListingId());
+        payload.put("buyerId", offer.getBuyerId());
+        payload.put("sellerId", offer.getSellerId());
+        payload.put("price", offer.getPrice());
+        payload.put("status", offer.getStatus().name());
+        payload.put("expiresAt", offer.getExpiresAt());
+        payload.put("timestamp", Instant.now(clock));
+        sendAfterCommit(offer.getResponderId(), payload);
+    }
+
+    public void notifyOfferResponded(Offer original, Offer result, OfferAction action) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("event", "OFFER_RESPONDED");
+        payload.put("offerId", result.getOfferId());
+        payload.put("parentOfferId", original.getOfferId());
+        payload.put("action", action.name());
+        payload.put("status", result.getStatus().name());
+        payload.put("price", result.getPrice());
+        if (result.getOrderDeadline() != null) {
+            payload.put("orderDeadline", result.getOrderDeadline());
+        }
+        payload.put("timestamp", Instant.now(clock));
+        sendAfterCommit(original.getProposerId(), payload);
+    }
+
+    public void notifyOrderCreated(Order order) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("event", "ORDER_CREATED");
+        payload.put("orderId", order.getOrderId());
+        payload.put("offerId", order.getOfferId());
+        payload.put("listingId", order.getListingId());
+        payload.put("buyerId", order.getBuyerId());
+        payload.put("sellerId", order.getSellerId());
+        payload.put("totalAmount", order.getTotalAmount());
+        payload.put("timestamp", Instant.now(clock));
+        sendAfterCommit(order.getSellerId(), payload);
     }
 
     public void notifyOrderEscrowed(Order order, HandoverType handoverType) {

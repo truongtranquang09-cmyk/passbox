@@ -332,6 +332,37 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /users/me/listings:
+    get:
+      operationId: listMyListings
+      summary: Tin đăng của chính người gọi ở mọi trạng thái
+      tags: [Listings & Requests]
+      x-roles: [USER]
+      x-use-cases: [UC05]
+      x-functional-requirements: [FR05]
+      x-decision: D-20
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/ListingStatus'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+      responses:
+        '200':
+          description: Danh sách tin đăng của chính người gọi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingPage'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /listings:
     post:
       operationId: createListing
@@ -922,6 +953,47 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /offers:
+    get:
+      operationId: listMyOffers
+      summary: Hộp thư đề xuất giá của chính người gọi, lọc theo vai trò mua/bán
+      description: Chỉ trả về đề xuất mà người gọi là buyerId (role=BUYER) hoặc sellerId (role=SELLER); không xem được đề xuất của người khác.
+      tags: [Negotiation & Escrow]
+      x-roles: [USER]
+      x-use-cases: [UC12]
+      x-functional-requirements: [FR11]
+      x-decision: D-16
+      parameters:
+        - name: role
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [BUYER, SELLER]
+            default: BUYER
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/OfferStatus'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+      responses:
+        '200':
+          description: Danh sách đề xuất của chính người gọi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OfferPage'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /offers/{id}/respond:
     post:
       operationId: respondToOffer
@@ -1029,6 +1101,45 @@ paths:
                 message: Một bên dưới 50 điểm không được giao P2P
         '500':
           $ref: '#/components/responses/InternalError'
+    get:
+      operationId: listMyOrders
+      summary: Danh sách đơn hàng của chính người gọi, lọc theo vai trò mua/bán
+      description: Chỉ trả về đơn mà người gọi là buyerId (role=BUYER) hoặc sellerId (role=SELLER); không lộ đơn của người khác.
+      tags: [Negotiation & Escrow]
+      x-roles: [USER]
+      x-use-cases: [UC13]
+      x-functional-requirements: [FR12]
+      x-decision: D-04, D-22
+      parameters:
+        - name: role
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [BUYER, SELLER]
+            default: BUYER
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/OrderStatus'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+      responses:
+        '200':
+          description: Danh sách đơn hàng của chính người gọi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderPage'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /orders/{id}:
     get:
@@ -1048,6 +1159,33 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OrderDto'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /orders/{id}/pickup-code:
+    get:
+      operationId: getPickupCode
+      summary: Người mua xem mã nhận hàng của đơn đã lưu kho tại Hub
+      description: Chỉ buyerId của đơn được đọc mã; người bán và nhân viên Hub nhận 403.
+      tags: [Handover]
+      x-roles: [USER]
+      x-use-cases: [UC15]
+      x-functional-requirements: [FR14]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Mã nhận hàng của đơn
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PickupCodeResponse'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
         '403':
@@ -1201,6 +1339,39 @@ paths:
               example:
                 code: INVALID_SIGNATURE
                 message: Sai chữ ký
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /hub/orders:
+    get:
+      operationId: listHubOrders
+      summary: Nhân viên Hub xem đơn đang xử lý tại đúng Hub của mình
+      description: Chỉ trả về đơn có Handover HUB tại hubId gắn với nhân viên đang đăng nhập; nhân viên Hub khác nhận 403.
+      tags: [Hub Operations]
+      x-roles: [HUB_STAFF]
+      x-use-cases: [UC14, UC15, UC16]
+      x-functional-requirements: [FR13, FR14]
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/OrderStatus'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+      responses:
+        '200':
+          description: Danh sách đơn tại Hub của nhân viên
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderPage'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -2924,6 +3095,24 @@ components:
           type: ["string", "null"]
           format: date-time
 
+    OfferPage:
+      type: object
+      required: [items, page, size, totalElements, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OfferDto'
+        page:
+          type: integer
+        size:
+          type: integer
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+
     CreateOrderRequest:
       type: object
       required: [offerId, handoverType]
@@ -3030,6 +3219,36 @@ components:
           type: ["string", "null"]
           format: date-time
         evidenceReturnDeadline:
+          type: ["string", "null"]
+          format: date-time
+
+    OrderPage:
+      type: object
+      required: [items, page, size, totalElements, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderDto'
+        page:
+          type: integer
+        size:
+          type: integer
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+
+    PickupCodeResponse:
+      type: object
+      required: [orderId, pickupCode]
+      properties:
+        orderId:
+          type: string
+        pickupCode:
+          type: string
+        buyerDeadline:
           type: ["string", "null"]
           format: date-time
 

@@ -32,6 +32,45 @@ export type DisputeDecision =
   | 'RELEASE_SELLER'
   | 'PARTIAL_REFUND';
 
+export type OfferAction = 'ACCEPT' | 'DECLINE' | 'COUNTER';
+
+/** Đẩy tới bên nhận đề xuất (responderId) khi người mua gửi Offer mới. */
+export interface OfferReceivedEvent {
+  event: 'OFFER_RECEIVED';
+  offerId: string;
+  listingId: string;
+  buyerId: string;
+  sellerId: string;
+  price: number;
+  status: 'PENDING';
+  expiresAt?: string;
+  timestamp?: string;
+}
+
+/** Đẩy tới bên đề xuất ban đầu (proposerId) khi đối phương phản hồi. */
+export interface OfferRespondedEvent {
+  event: 'OFFER_RESPONDED';
+  offerId: string;
+  parentOfferId: string;
+  action: OfferAction;
+  status: 'ACCEPTED' | 'DECLINED' | 'COUNTERED';
+  price: number;
+  orderDeadline?: string;
+  timestamp?: string;
+}
+
+/** Đẩy tới người bán khi người mua tạo đơn từ Offer đã chấp nhận. */
+export interface OrderCreatedEvent {
+  event: 'ORDER_CREATED';
+  orderId: string;
+  offerId: string;
+  listingId: string;
+  buyerId: string;
+  sellerId: string;
+  totalAmount: number;
+  timestamp?: string;
+}
+
 export interface OrderEscrowedEvent {
   event: 'ORDER_ESCROWED';
   orderId: string;
@@ -138,6 +177,9 @@ export interface DisputeAppealedEvent {
 }
 
 export type PassBoxWsOrderEvent =
+  | OfferReceivedEvent
+  | OfferRespondedEvent
+  | OrderCreatedEvent
   | OrderEscrowedEvent
   | PickupReadyEvent
   | OrderInspectingEvent

@@ -3,6 +3,7 @@ package com.passbox.service;
 import com.passbox.common.ApiException;
 import com.passbox.common.ErrorCode;
 import com.passbox.common.IdGenerator;
+import com.passbox.common.PageResponse;
 import com.passbox.domain.entity.FeePolicy;
 import com.passbox.domain.entity.Handover;
 import com.passbox.domain.entity.Hub;
@@ -23,6 +24,7 @@ import com.passbox.domain.statemachine.OrderStateMachine;
 import com.passbox.dto.OrderDisputeDtos.CreateOrderRequest;
 import com.passbox.dto.OrderDisputeDtos.CreateOrderResponse;
 import com.passbox.dto.OrderDisputeDtos.OrderDto;
+import com.passbox.dto.OrderDisputeDtos.PickupCodeResponse;
 import com.passbox.repository.HandoverRepository;
 import com.passbox.repository.HubRepository;
 import com.passbox.repository.ListingRepository;
@@ -34,6 +36,10 @@ import com.passbox.repository.WantedRequestRepository;
 import com.passbox.security.AuthenticatedUser;
 import com.passbox.security.SecurityUtils;
 import com.passbox.websocket.OrderNotificationService;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -196,6 +202,7 @@ public class OrderService {
         offerStateMachine.assertTransition(offer.getStatus(), OfferStatus.CONSUMED);
         offer.setStatus(OfferStatus.CONSUMED);
         offerRepository.save(offer);
+        notificationService.notifyOrderCreated(order);
 
         if (offer.getWantedRequestId() != null) {
             wantedRequestRepository.findById(offer.getWantedRequestId()).ifPresent(wr -> {
@@ -205,6 +212,76 @@ public class OrderService {
         }
 
         return CreateOrderResponse.from(order);
+    }
+
+    /** Danh sách đơn của chính người gọi, lọc theo vai trò mua/bán. Không lộ đơn của người khác. */
+    public PageResponse<OrderDto> listMyOrders(
+        String userId,
+        String role,
+        OrderStatus status,
+        int page,
+        int size
+    ) {
+        Pageable pageable = PageRequest.of(
+            Math.max(page, 0),
+            Math.min(Math.max(size, 1), 100),
+            Sort.by(Sort.Direction.DESC, "createdAt")
+        );
+        Page<Order> result;
+        if ("BUYER".equalsIgnoreCase(role)) {
+            result = status == null
+                ? orderRepository.findByBuyerId(userId, pageable)
+                : orderRepository.findByBuyerIdAndStatus(userId, status, pageable);
+        } else if ("SELLER".equalsIgnoreCase(role)) {
+            result = status == null
+                ? orderRepository.findBySellerId(userId, pageable)
+                : orderRepository.findBySellerIdAndStatus(userId, status, pageable);
+        } else {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "role phải là BUYER hoặc SELLER");
+        }
+        return PageResponse.from(result, this::toDto);
+    }
+
+    /** Đơn đang xử lý tại đúng Hub của nhân viên đang đăng nhập. */
+    public PageResponse<OrderDto> listHubOrders(
+        AuthenticatedUser actor,
+        OrderStatus status,
+        int page,
+        int size
+    ) {
+        if (actor.role() != UserRole.HUB_STAFF || actor.hubId() == null) {
+            throw new ApiException(ErrorCode.FORBIDDEN, "Chỉ nhân viên Hub mới xem được danh sách đơn tại Hub");
+        }
+        Pageable pageable = PageRequest.of(
+            Math.max(page, 0),
+            Math.min(Math.max(size, 1), 100),
+            Sort.by(Sort.Direction.DESC, "createdAt")
+        );
+        Page<Order> result = status == null
+            ? orderRepository.findHubOrders(actor.hubId(), pageable)
+            : orderRepository.findHubOrdersByStatus(actor.hubId(), status, pageable);
+        return PageResponse.from(result, this::toDto);
+    }
+
+    /** Chỉ người mua của đơn được đọc mã nhận hàng; nhân viên Hub và người bán nhận 403. */
+    public PickupCodeResponse getPickupCode(String userId, String orderId) {
+        Order order = orderRepository.findById(orderId)
+            .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND, "Không tìm thấy đơn hàng"));
+        if (!order.getBuyerId().equals(userId)) {
+            throw new ApiException(ErrorCode.FORBIDDEN, "Chỉ người mua của đơn mới được xem mã nhận hàng");
+        }
+        Handover handover = handoverRepository.findByOrderId(orderId)
+            .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND, "Không tìm thấy thông tin giao nhận"));
+        if (handover.getPickupCode() == null || handover.getPickupCode().isBlank()) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "Đơn chưa có mã nhận hàng");
+        }
+        return new PickupCodeResponse(orderId, handover.getPickupCode(), order.getBuyerDeadline());
+    }
+
+    private OrderDto toDto(Order order) {
+        Handover handover = handoverRepository.findByOrderId(order.getOrderId())
+            .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND, "Không tìm thấy thông tin giao nhận"));
+        return OrderDto.from(order, handover);
     }
 
     public OrderDto getOrder(AuthenticatedUser actor, String orderId) {

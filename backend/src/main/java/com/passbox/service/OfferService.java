@@ -3,6 +3,7 @@ package com.passbox.service;
 import com.passbox.common.ApiException;
 import com.passbox.common.ErrorCode;
 import com.passbox.common.IdGenerator;
+import com.passbox.common.PageResponse;
 import com.passbox.domain.entity.Listing;
 import com.passbox.domain.entity.Offer;
 import com.passbox.domain.entity.User;
@@ -19,6 +20,11 @@ import com.passbox.repository.OfferRepository;
 import com.passbox.repository.OrderRepository;
 import com.passbox.repository.UserRepository;
 import com.passbox.security.SecurityUtils;
+import com.passbox.websocket.OrderNotificationService;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -39,6 +45,7 @@ public class OfferService {
     private final OrderRepository orderRepository;
     private final UserRepository userRepository;
     private final OfferStateMachine offerStateMachine;
+    private final OrderNotificationService notificationService;
     private final Clock clock;
 
     public OfferService(
@@ -47,6 +54,7 @@ public class OfferService {
         OrderRepository orderRepository,
         UserRepository userRepository,
         OfferStateMachine offerStateMachine,
+        OrderNotificationService notificationService,
         Clock clock
     ) {
         this.offerRepository = offerRepository;
@@ -54,7 +62,39 @@ public class OfferService {
         this.orderRepository = orderRepository;
         this.userRepository = userRepository;
         this.offerStateMachine = offerStateMachine;
+        this.notificationService = notificationService;
         this.clock = clock;
+    }
+
+    /**
+     * Hộp thư đề xuất của chính người gọi. `role=BUYER` lọc theo buyerId, `role=SELLER` theo sellerId;
+     * không có cách nào xem đề xuất của người khác.
+     */
+    public PageResponse<OfferDto> listMyOffers(
+        String userId,
+        String role,
+        OfferStatus status,
+        int page,
+        int size
+    ) {
+        Pageable pageable = PageRequest.of(
+            Math.max(page, 0),
+            Math.min(Math.max(size, 1), 100),
+            Sort.by(Sort.Direction.DESC, "createdAt")
+        );
+        Page<Offer> result;
+        if ("BUYER".equalsIgnoreCase(role)) {
+            result = status == null
+                ? offerRepository.findByBuyerId(userId, pageable)
+                : offerRepository.findByBuyerIdAndStatus(userId, status, pageable);
+        } else if ("SELLER".equalsIgnoreCase(role)) {
+            result = status == null
+                ? offerRepository.findBySellerId(userId, pageable)
+                : offerRepository.findBySellerIdAndStatus(userId, status, pageable);
+        } else {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "role phải là BUYER hoặc SELLER");
+        }
+        return PageResponse.from(result, OfferDto::from);
     }
 
     @Transactional
@@ -94,6 +134,7 @@ public class OfferService {
         offer.setCreatedAt(now);
         offer.setExpiresAt(now.plus(24, ChronoUnit.HOURS));
         offerRepository.save(offer);
+        notificationService.notifyOfferReceived(offer);
 
         return OfferDto.from(offer);
     }
@@ -129,6 +170,7 @@ public class OfferService {
             offer.setStatus(OfferStatus.ACCEPTED);
             offer.setOrderDeadline(now.plus(2, ChronoUnit.HOURS));
             offerRepository.save(offer);
+            notificationService.notifyOfferResponded(offer, offer, OfferAction.ACCEPT);
             return OfferDto.from(offer);
         }
 
@@ -136,6 +178,7 @@ public class OfferService {
             offerStateMachine.assertTransition(offer.getStatus(), OfferStatus.DECLINED);
             offer.setStatus(OfferStatus.DECLINED);
             offerRepository.save(offer);
+            notificationService.notifyOfferResponded(offer, offer, OfferAction.DECLINE);
             return OfferDto.from(offer);
         }
 
@@ -171,6 +214,7 @@ public class OfferService {
         child.setCreatedAt(now);
         child.setExpiresAt(now.plus(24, ChronoUnit.HOURS));
         offerRepository.save(child);
+        notificationService.notifyOfferResponded(offer, child, OfferAction.COUNTER);
 
         return OfferDto.from(child);
     }

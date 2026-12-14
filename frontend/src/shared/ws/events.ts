@@ -4,6 +4,9 @@ import { formatVnd } from '@/shared/lib/money';
 export type OrderEventName = PassBoxWsOrderEvent['event'];
 
 export const ORDER_EVENT_NAMES: readonly OrderEventName[] = [
+  'OFFER_RECEIVED',
+  'OFFER_RESPONDED',
+  'ORDER_CREATED',
   'ORDER_ESCROWED',
   'PICKUP_READY',
   'ORDER_INSPECTING',
@@ -20,11 +23,12 @@ export const ORDER_EVENT_NAMES: readonly OrderEventName[] = [
 export function isOrderEvent(value: unknown): value is PassBoxWsOrderEvent {
   if (!value || typeof value !== 'object') return false;
   const e = (value as { event?: unknown }).event;
-  const id = (value as { orderId?: unknown }).orderId;
+  const orderId = (value as { orderId?: unknown }).orderId;
+  const offerId = (value as { offerId?: unknown }).offerId;
   return (
     typeof e === 'string' &&
     (ORDER_EVENT_NAMES as readonly string[]).includes(e) &&
-    typeof id === 'string'
+    (typeof orderId === 'string' || typeof offerId === 'string')
   );
 }
 
@@ -36,6 +40,20 @@ export interface EventNotice {
 /** Nội dung toast tiếng Việt cho từng sự kiện. Switch đầy đủ: thêm sự kiện mới mà thiếu nhánh sẽ lỗi biên dịch. */
 export function describeOrderEvent(e: PassBoxWsOrderEvent): EventNotice {
   switch (e.event) {
+    case 'OFFER_RECEIVED':
+      return { title: `Bạn nhận được đề xuất ${formatVnd(e.price)}.`, tone: 'info' };
+    case 'OFFER_RESPONDED':
+      return {
+        title:
+          e.action === 'COUNTER'
+            ? `Đối phương trả giá ${formatVnd(e.price)}.`
+            : e.action === 'ACCEPT'
+              ? 'Đề xuất của bạn đã được chấp nhận. Hãy tạo đơn hàng.'
+              : 'Đề xuất của bạn đã bị từ chối.',
+        tone: e.action === 'DECLINE' ? 'warning' : 'info',
+      };
+    case 'ORDER_CREATED':
+      return { title: 'Người mua đã tạo đơn hàng mới.', tone: 'info' };
     case 'ORDER_ESCROWED':
       return { title: 'Đơn hàng đã được ký quỹ thành công.', tone: 'success' };
     case 'PICKUP_READY':

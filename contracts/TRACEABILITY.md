@@ -14,16 +14,16 @@ Tài liệu này truy vết từ **Functional Requirement (`FR01–FR22`) -> Use
 | `FR02` | `UC22` | `POST /payments/webhook`, `POST /wallet/topups`, `POST /orders/{id}/payments`, `TimerService (TMR-02)` | `payments`, `wallets`, `wallet_transactions`, `orders` | `QT06`, `QT10`, `TV-14`, `TV-15`, `TV-16` |
 | `FR03` | `UC04` | `GET /admin/policies`, `PUT /admin/policies` | `fee_policies` | `QT03`, `QT17`, `TV-01`, `TV-11` |
 | `FR04` | `UC04`, `UC24` (nội bộ) | `GET/PUT /admin/policies`; nội bộ `CreditScoreService` | `fee_policies`, `users`, `credit_events` | `QT13`, `TV-01`, `TV-04`, `TV-06`, `TV-07`, `TV-08`, `TV-12` |
-| `FR05` | `UC05` | `POST /listings`, `PUT /listings/{id}`, `DELETE /listings/{id}` | `listings` | `QT02`, `QT13`, `QT18` |
+| `FR05` | `UC05` | `POST /listings`, `GET /users/me/listings`, `PUT /listings/{id}`, `DELETE /listings/{id}` | `listings` | `QT02`, `QT13`, `QT18` |
 | `FR06` | `UC06` | `GET /listings`, `GET /listings/{id}`, `GET /hubs` | `listings`, `hubs`, `storage_slots` | `QT14` |
 | `FR07` | `UC07`, `UC08` | `POST /wanted-requests`, `POST /wanted-requests/{id}/quotes` | `wanted_requests`, `offers`, `listings` | `QT01`, `QT05` |
 | `FR08` | `UC09` | `POST /swaps` (`x-priority: COULD`) | `swap_requests`, `listings` | `QT01` (`D-18`) |
 | `FR09` | `UC10` | `POST /hub-applications` | `hub_partners`, `users` | `QT14` |
 | `FR10` | `UC11` | `GET /admin/hub-applications`, `POST /admin/hub-applications/{id}/decision` | `hub_partners`, `hubs`, `storage_slots` | `QT14` |
-| `FR11` | `UC12` | `POST /listings/{id}/offers`, `POST /offers/{id}/respond` | `offers`, `listings` | `QT05` |
-| `FR12` | `UC13` | `POST /orders`, `GET /orders/{id}`, `POST /orders/{id}/payments`, `POST /orders/{id}/cancel`, `WS /ws/orders` | `orders`, `offers`, `listings`, `handovers`, `payments`, `wallets`, `wallet_transactions`, `fee_policies` | `QT03`, `QT04`, `QT06`, `QT07`, `QT12`, `TV-01`..`TV-03`, `TV-11`, `TV-14`..`TV-16` |
-| `FR13` | `UC14` | `POST /hub/orders/{id}/check-in`, `GET /hub/orders/{id}/seal-label`, `POST /hub/orders/{id}/reject-checkin`, `WS /ws/orders` | `orders`, `handovers`, `storage_slots`, `evidences`, `disputes` | `QT08`, `QT14`, `QT15`, `TV-04`, `TV-10` |
-| `FR14` | `UC15` | `POST /hub/pickups/verify`, `POST /orders/{id}/accept`, `POST /orders/{id}/reject`, `WS /ws/orders` | `orders`, `handovers`, `storage_slots`, `disputes`, `evidences` | `QT09`, `QT10`, `QT11`, `TV-01`, `TV-06` |
+| `FR11` | `UC12` | `POST /listings/{id}/offers`, `GET /offers`, `POST /offers/{id}/respond`, `WS /ws/orders` | `offers`, `listings` | `QT05` |
+| `FR12` | `UC13` | `POST /orders`, `GET /orders`, `GET /orders/{id}`, `POST /orders/{id}/payments`, `POST /orders/{id}/cancel`, `WS /ws/orders` | `orders`, `offers`, `listings`, `handovers`, `payments`, `wallets`, `wallet_transactions`, `fee_policies` | `QT03`, `QT04`, `QT06`, `QT07`, `QT12`, `TV-01`..`TV-03`, `TV-11`, `TV-14`..`TV-16` |
+| `FR13` | `UC14` | `GET /hub/orders`, `POST /hub/orders/{id}/check-in`, `GET /hub/orders/{id}/seal-label`, `POST /hub/orders/{id}/reject-checkin`, `WS /ws/orders` | `orders`, `handovers`, `storage_slots`, `evidences`, `disputes` | `QT08`, `QT14`, `QT15`, `TV-04`, `TV-10` |
+| `FR14` | `UC15` | `GET /orders/{id}/pickup-code`, `POST /hub/pickups/verify`, `POST /orders/{id}/accept`, `POST /orders/{id}/reject`, `WS /ws/orders` | `orders`, `handovers`, `storage_slots`, `disputes`, `evidences` | `QT09`, `QT10`, `QT11`, `TV-01`, `TV-06` |
 | `FR15` | `UC16` | `GET /orders/{id}/handover/qr`, `POST /orders/{id}/handover/scan`, `WS /ws/orders` | `orders`, `handovers`, `wallets`, `wallet_transactions` | `QT10`, `QT12`, `TV-02`, `TV-05` |
 | `FR16` | `UC17` (dùng chung nội bộ) | Gọi từ `acceptOrder`, `scanP2pHandoverQr`, `TimerService` | `orders`, `listings`, `wallets`, `wallet_transactions`, `credit_events` | `QT03`, `QT10`, `QT11`, `QT17`, `TV-01`, `TV-02`, `TV-11`, `TV-17` |
 | `FR17` | `UC23` (nội bộ) | `TimerService` (không mở API công khai; `TMR-01..TMR-12`) | `orders`, `offers`, `payments`, `disputes`, `listings`, `wallets`, `wallet_transactions`, `credit_events` | `QT05`, `QT06`, `QT08`, `QT09`, `QT11`, `QT12`, `QT16`, `TV-03`..`TV-06`, `TV-12`, `TV-17` |

@@ -1,6 +1,7 @@
 package com.passbox.repository;
 
 import com.passbox.domain.entity.Listing;
+import com.passbox.domain.enums.ListingStatus;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -16,6 +17,10 @@ public interface ListingRepository extends JpaRepository<Listing, String> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT l FROM Listing l WHERE l.listingId = :listingId")
     Optional<Listing> findByIdForUpdate(@Param("listingId") String listingId);
+
+    Page<Listing> findBySellerId(String sellerId, Pageable pageable);
+
+    Page<Listing> findBySellerIdAndStatus(String sellerId, ListingStatus status, Pageable pageable);
 
     @Query(
         value = """

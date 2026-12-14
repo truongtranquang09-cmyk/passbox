@@ -8,11 +8,15 @@ Mọi thay đổi đối với bộ contract trong `/contracts` được ghi nh�
 - `OfferStatus.CONSUMED` (D-24): Offer đã sinh Order chuyển sang `CONSUMED` trong cùng transaction, giải phóng
   `uq_offers_one_accepted_per_listing` để tin đăng có thể thương lượng lại sau khi đơn kết thúc.
 - AsyncAPI `PICKUP_READY`: `pickupCode` chỉ gửi cho người mua; bản gửi người bán lược bỏ trường này.
+- OpenAPI (D-25): `GET /offers`, `GET /orders`, `GET /users/me/listings`, `GET /hub/orders`,
+  `GET /orders/{id}/pickup-code` cùng schema `OfferPage`, `OrderPage`, `PickupCodeResponse`.
+- AsyncAPI (D-25): sự kiện `OFFER_RECEIVED`, `OFFER_RESPONDED`, `ORDER_CREATED` và payload tương ứng.
 
 ### Changed
 - `contracts/db/schema.sql`: CHECK constraint `offers.status` bổ sung `CONSUMED`.
 - `contracts/domain/order-state-machine.yaml`: trạng thái cuối `CONSUMED` và chuyển `ACCEPTED -> CONSUMED` khi tạo Order.
 - `contracts/openapi/passbox.yaml`: enum `OfferStatus` bổ sung `CONSUMED` kèm mô tả.
+- `contracts/roles-permissions.md`, `contracts/TRACEABILITY.md`: bổ sung 5 endpoint chỉ đọc và ánh xạ FR/UC.
 
 ## [v0.1.0] - 2026-12-09
 

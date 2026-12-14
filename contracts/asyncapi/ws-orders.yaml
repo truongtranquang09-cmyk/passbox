@@ -44,6 +44,9 @@ channels:
       summary: Nhận sự kiện thay đổi trạng thái đơn hàng và tranh chấp
       message:
         oneOf:
+          - $ref: '#/components/messages/OfferReceivedEvent'
+          - $ref: '#/components/messages/OfferRespondedEvent'
+          - $ref: '#/components/messages/OrderCreatedEvent'
           - $ref: '#/components/messages/OrderEscrowedEvent'
           - $ref: '#/components/messages/PickupReadyEvent'
           - $ref: '#/components/messages/OrderInspectingEvent'
@@ -58,6 +61,45 @@ channels:
 
 components:
   messages:
+    OfferReceivedEvent:
+      messageId: OfferReceivedEvent
+      name: OFFER_RECEIVED
+      title: Người bán nhận được đề xuất giá mới
+      summary: Đẩy tới bên nhận đề xuất (responderId) sau khi người mua tạo Offer thành công.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/OfferReceivedPayload'
+      examples:
+        - name: Người bán nhận đề xuất 600.000đ cho LST-0003
+          payload:
+            event: OFFER_RECEIVED
+            offerId: OFR-0031
+            listingId: LST-0003
+            buyerId: USR-0004
+            sellerId: USR-0005
+            price: 600000
+            status: PENDING
+            expiresAt: '2026-01-02T05:10:00Z'
+            timestamp: '2026-01-01T05:10:00Z'
+
+    OfferRespondedEvent:
+      messageId: OfferRespondedEvent
+      name: OFFER_RESPONDED
+      title: Đề xuất giá đã được phản hồi (chấp nhận, từ chối hoặc trả giá)
+      summary: Đẩy tới bên đề xuất ban đầu (proposerId) sau khi đối phương ACCEPT, DECLINE hoặc COUNTER.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/OfferRespondedPayload'
+
+    OrderCreatedEvent:
+      messageId: OrderCreatedEvent
+      name: ORDER_CREATED
+      title: Người mua đã tạo đơn từ Offer được chấp nhận
+      summary: Đẩy tới người bán để họ thấy đơn mới mà không cần tải lại trang.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/OrderCreatedPayload'
+
     OrderEscrowedEvent:
       messageId: OrderEscrowedEvent
       name: ORDER_ESCROWED
@@ -180,6 +222,86 @@ components:
         $ref: '#/components/schemas/DisputeAppealedPayload'
 
   schemas:
+    OfferReceivedPayload:
+      type: object
+      required: [event, offerId, listingId, buyerId, sellerId, price, status]
+      properties:
+        event:
+          type: string
+          enum: [OFFER_RECEIVED]
+        offerId:
+          type: string
+        listingId:
+          type: string
+        buyerId:
+          type: string
+        sellerId:
+          type: string
+        price:
+          type: integer
+          format: int64
+        status:
+          type: string
+          enum: [PENDING]
+        expiresAt:
+          type: string
+          format: date-time
+        timestamp:
+          type: string
+          format: date-time
+
+    OfferRespondedPayload:
+      type: object
+      required: [event, offerId, parentOfferId, action, status, price]
+      properties:
+        event:
+          type: string
+          enum: [OFFER_RESPONDED]
+        offerId:
+          type: string
+          description: Offer sinh ra từ phản hồi (chính nó khi ACCEPT/DECLINE, Offer trả giá mới khi COUNTER).
+        parentOfferId:
+          type: string
+        action:
+          type: string
+          enum: [ACCEPT, DECLINE, COUNTER]
+        status:
+          type: string
+          enum: [ACCEPTED, DECLINED, COUNTERED]
+        price:
+          type: integer
+          format: int64
+        orderDeadline:
+          type: string
+          format: date-time
+        timestamp:
+          type: string
+          format: date-time
+
+    OrderCreatedPayload:
+      type: object
+      required: [event, orderId, offerId, listingId, buyerId, sellerId, totalAmount]
+      properties:
+        event:
+          type: string
+          enum: [ORDER_CREATED]
+        orderId:
+          type: string
+        offerId:
+          type: string
+        listingId:
+          type: string
+        buyerId:
+          type: string
+        sellerId:
+          type: string
+        totalAmount:
+          type: integer
+          format: int64
+        timestamp:
+          type: string
+          format: date-time
+
     OrderEscrowedPayload:
       type: object
       required: [event, orderId, sellerDeadline]

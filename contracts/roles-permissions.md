@@ -36,6 +36,7 @@
 | `GET /admin/policies` | `getPolicies` | UC04 | FR03, FR04 | — | — | — | — | ✓ | — | — | Admin Portal | — |
 | `PUT /admin/policies` | `updatePolicies` | UC04 | FR03, FR04 | — | — | — | — | ✓ | — | — | Admin Portal | Áp dụng cho đơn tạo sau thời điểm lưu |
 | `POST /listings` | `createListing` | UC05 | FR05 | — | ✓ | — | — | — | — | — | User Web App | Yêu cầu `VERIFIED`; `<50` điểm cấm giá `>1.000.000` |
+| `GET /users/me/listings` | `listMyListings` | UC05 | FR05 | — | ✓ | — | — | — | — | — | User Web App | Chỉ tin đăng của chính người gọi, mọi trạng thái |
 | `GET /listings` | `searchListings` | UC06 | FR06 | ✓ | ✓ | — | — | — | — | — | User Web App | Bán kính mặc định 3 km, tối đa 5 km |
 | `GET /listings/{id}` | `getListing` | UC06 | FR06 | ✓ | ✓ | — | — | — | — | — | User Web App | — |
 | `PUT /listings/{id}` | `updateListing` | UC05 | FR05 | — | ✓ | — | — | — | — | — | User Web App | Chỉ chủ tin; tin chưa có đơn đang xử lý |
@@ -52,12 +53,16 @@
 | `POST /admin/arbitrators` | `createArbitrator` | UC26 | FR21 | — | — | — | — | ✓ | — | — | Admin Portal | — |
 | `DELETE /admin/arbitrators` | `deactivateArbitrator` | UC26 | FR21 | — | — | — | — | ✓ | — | — | Admin Portal | Khóa theo query `userId` (`D-20`) |
 | `POST /listings/{id}/offers` | `createOffer` | UC12 | FR11 | — | ✓ | — | — | — | — | — | User Web App | Yêu cầu `VERIFIED`, khác `sellerId` |
+| `GET /offers` | `listMyOffers` | UC12 | FR11 | — | ✓ | — | — | — | — | — | User Web App | Chỉ Offer mà người gọi là buyer/seller theo `role` |
 | `POST /offers/{id}/respond` | `respondToOffer` | UC12 | FR11 | — | ✓ | — | — | — | — | — | User Web App | Chỉ `responderId` hiện tại (`QT05`) |
 | `POST /orders` | `createOrder` | UC13 | FR12 | — | ✓ | — | — | — | — | — | User Web App | Chỉ `buyerId` của Offer; `Idempotency-Key` |
+| `GET /orders` | `listMyOrders` | UC13 | FR12 | — | ✓ | — | — | — | — | — | User Web App | Chỉ đơn mà người gọi là buyer/seller theo `role` |
 | `GET /orders/{id}` | `getOrder` | UC13 | FR12 | — | ✓ | — | ✓ | ✓ | ✓ | — | User / Hub / Admin Portals | `USER`: buyer/seller; `HUB_STAFF`: đúng `hubId` |
+| `GET /orders/{id}/pickup-code` | `getPickupCode` | UC15 | FR14 | — | ✓ | — | — | — | — | — | User Web App | Chỉ `buyerId`; người bán và Hub nhận `403` |
 | `POST /orders/{id}/payments` | `createOrderPayment` | UC13, UC22 | FR12 | — | ✓ | — | — | — | — | — | User Web App | Chỉ `buyerId`; `Idempotency-Key` |
 | `POST /orders/{id}/cancel` | `cancelOrder` | UC13 | FR12 | — | ✓ | — | — | — | — | — | User Web App | Chỉ `buyerId` khi `PENDING_PAYMENT` |
 | `POST /payments/webhook` | `handlePaymentWebhook` | UC22 | FR02, FR12 | — | — | — | — | — | — | ✓ | Payment Gateway | Không JWT; xác thực HMAC `X-Signature` |
+| `GET /hub/orders` | `listHubOrders` | UC14, UC15, UC16 | FR13, FR14 | — | — | — | ✓ | — | — | — | Hub Station Portal | Chỉ đơn `HUB` tại đúng `hubId` của nhân viên |
 | `POST /hub/orders/{id}/check-in` | `hubCheckIn` | UC14 | FR13 | — | — | — | ✓ | — | — | — | Hub Station Portal | Đúng `hubId` của nhân viên |
 | `GET /hub/orders/{id}/seal-label` | `getSealLabel` | UC14 | FR13 | — | — | — | ✓ | — | — | — | Hub Station Portal | In tem nhiệt qua trình duyệt |
 | `POST /hub/orders/{id}/reject-checkin` | `hubRejectCheckIn` | UC14, UC19 | FR13, FR18 | — | — | — | ✓ | — | — | — | Hub Station Portal | Lập biên bản chuyển `DISPUTED` |

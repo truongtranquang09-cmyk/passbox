@@ -1,9 +1,12 @@
 package com.passbox.controller;
 
+import com.passbox.common.PageResponse;
+import com.passbox.domain.enums.OrderStatus;
 import com.passbox.dto.OrderDisputeDtos.*;
 import com.passbox.security.SecurityUtils;
 import com.passbox.service.HandoverService;
 import com.passbox.service.HubOperationService;
+import com.passbox.service.OrderService;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -15,10 +18,34 @@ public class HandoverController {
 
     private final HubOperationService hubOperationService;
     private final HandoverService handoverService;
+    private final OrderService orderService;
 
-    public HandoverController(HubOperationService hubOperationService, HandoverService handoverService) {
+    public HandoverController(
+        HubOperationService hubOperationService,
+        HandoverService handoverService,
+        OrderService orderService
+    ) {
         this.hubOperationService = hubOperationService;
         this.handoverService = handoverService;
+        this.orderService = orderService;
+    }
+
+    @GetMapping("/hub/orders")
+    @PreAuthorize("hasRole('HUB_STAFF')")
+    public ResponseEntity<PageResponse<OrderDto>> listHubOrders(
+        @RequestParam(required = false) OrderStatus status,
+        @RequestParam(defaultValue = "0") int page,
+        @RequestParam(defaultValue = "50") int size
+    ) {
+        return ResponseEntity.ok(orderService.listHubOrders(
+            SecurityUtils.currentUser(), status, page, size
+        ));
+    }
+
+    @GetMapping("/orders/{id}/pickup-code")
+    @PreAuthorize("hasRole('USER')")
+    public ResponseEntity<PickupCodeResponse> getPickupCode(@PathVariable String id) {
+        return ResponseEntity.ok(orderService.getPickupCode(SecurityUtils.currentUserId(), id));
     }
 
     @PostMapping("/hub/orders/{id}/check-in")

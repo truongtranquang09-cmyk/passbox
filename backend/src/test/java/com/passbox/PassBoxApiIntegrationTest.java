@@ -4,10 +4,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.passbox.config.PassBoxProperties;
 import com.passbox.domain.entity.Handover;
+import com.passbox.domain.entity.StorageSlot;
+import com.passbox.domain.enums.ListingSize;
 import com.passbox.domain.enums.OfferStatus;
+import com.passbox.domain.enums.SlotStatus;
 import com.passbox.integration.payment.MockVietQrPaymentGateway;
 import com.passbox.repository.HandoverRepository;
 import com.passbox.repository.OfferRepository;
+import com.passbox.repository.StorageSlotRepository;
 import com.passbox.scheduler.TimerService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -39,6 +43,7 @@ class PassBoxApiIntegrationTest {
     @Autowired private PassBoxProperties properties;
     @Autowired private HandoverRepository handoverRepository;
     @Autowired private OfferRepository offerRepository;
+    @Autowired private StorageSlotRepository storageSlotRepository;
     @Autowired private TimerService timerService;
 
     private String login(String phone, String password) throws Exception {
@@ -432,6 +437,155 @@ class PassBoxApiIntegrationTest {
             .isEqualTo(OfferStatus.CONSUMED);
         assertThat(offerRepository.findById(firstOfferId).orElseThrow().getStatus())
             .isEqualTo(OfferStatus.CONSUMED);
+    }
+
+    @Test
+    void listEndpointsAreScopedToCallerAndPickupCodeIsBuyerOnly() throws Exception {
+        String sellerToken = login("0901000005", "PassBox@2026");
+        String buyerToken = login("0901000004", "PassBox@2026");
+        String staffToken = login("0901000007", "PassBox@2026");
+        String adminToken = login("0901000001", "PassBox@2026");
+
+        MvcResult lstRes = mockMvc.perform(post("/v1/listings")
+                .header("Authorization", "Bearer " + sellerToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {
+                      "category": "HOME_APPLIANCES",
+                      "title": "Noi chien mini cho demo danh sach",
+                      "description": "Dung tot, con hop",
+                      "price": 20000,
+                      "wearPercent": 10,
+                      "accessories": "Hop",
+                      "sizeClass": "M",
+                      "videoUrl": "https://minio.local/noi.mp4",
+                      "location": {"lat": 21.0048, "lng": 105.8436}
+                    }
+                    """))
+            .andExpect(status().isCreated())
+            .andReturn();
+        String listingId = objectMapper.readTree(lstRes.getResponse().getContentAsString()).get("listingId").asText();
+
+        // Hộp thư đề xuất: người bán thấy đề xuất gửi tới mình, người mua thấy đề xuất mình gửi.
+        String offerId = acceptOffer(listingId, buyerToken, sellerToken, 18000);
+
+        MvcResult buyerOffersRes = mockMvc.perform(get("/v1/offers")
+                .param("role", "BUYER")
+                .header("Authorization", "Bearer " + buyerToken))
+            .andExpect(status().isOk())
+            .andReturn();
+        assertThat(offerIdsOf(buyerOffersRes)).contains(offerId);
+
+        MvcResult sellerOffersRes = mockMvc.perform(get("/v1/offers")
+                .param("role", "SELLER")
+                .header("Authorization", "Bearer " + sellerToken))
+            .andExpect(status().isOk())
+            .andReturn();
+        assertThat(offerIdsOf(sellerOffersRes)).contains(offerId);
+
+        // Nhân viên Hub và Admin không có role USER nên bị chặn 403.
+        mockMvc.perform(get("/v1/offers").header("Authorization", "Bearer " + staffToken))
+            .andExpect(status().isForbidden());
+        mockMvc.perform(get("/v1/offers").header("Authorization", "Bearer " + adminToken))
+            .andExpect(status().isForbidden());
+        mockMvc.perform(get("/v1/offers").param("role", "ADMIN")
+                .header("Authorization", "Bearer " + buyerToken))
+            .andExpect(status().isBadRequest());
+
+        // Tin của tôi: chỉ tin do chính người gọi đăng.
+        MvcResult myListingsRes = mockMvc.perform(get("/v1/users/me/listings")
+                .header("Authorization", "Bearer " + sellerToken))
+            .andExpect(status().isOk())
+            .andReturn();
+        assertThat(listingIdsOf(myListingsRes)).contains(listingId);
+
+        MvcResult buyerListingsRes = mockMvc.perform(get("/v1/users/me/listings")
+                .header("Authorization", "Bearer " + buyerToken))
+            .andExpect(status().isOk())
+            .andReturn();
+        assertThat(listingIdsOf(buyerListingsRes)).doesNotContain(listingId);
+
+        // Đơn hàng: buyer/seller thấy đơn của mình theo role, admin bị chặn.
+        String orderId = createHubOrder(buyerToken, offerId, "idem-list-scope-001");
+
+        MvcResult buyerOrdersRes = mockMvc.perform(get("/v1/orders")
+                .param("role", "BUYER")
+                .header("Authorization", "Bearer " + buyerToken))
+            .andExpect(status().isOk())
+            .andReturn();
+        assertThat(orderIdsOf(buyerOrdersRes)).contains(orderId);
+
+        MvcResult sellerOrdersRes = mockMvc.perform(get("/v1/orders")
+                .param("role", "SELLER")
+                .header("Authorization", "Bearer " + sellerToken))
+            .andExpect(status().isOk())
+            .andReturn();
+        assertThat(orderIdsOf(sellerOrdersRes)).contains(orderId);
+
+        mockMvc.perform(get("/v1/orders").header("Authorization", "Bearer " + adminToken))
+            .andExpect(status().isForbidden());
+
+        // Hub chỉ thấy đơn tại Hub của mình; người mua không gọi được endpoint Hub.
+        mockMvc.perform(get("/v1/hub/orders").header("Authorization", "Bearer " + buyerToken))
+            .andExpect(status().isForbidden());
+        MvcResult hubOrdersRes = mockMvc.perform(get("/v1/hub/orders")
+                .header("Authorization", "Bearer " + staffToken))
+            .andExpect(status().isOk())
+            .andReturn();
+        assertThat(orderIdsOf(hubOrdersRes)).contains(orderId);
+
+        // Thanh toán ví + check-in để sinh mã nhận hàng.
+        mockMvc.perform(post("/v1/orders/" + orderId + "/payments")
+                .header("Authorization", "Bearer " + buyerToken)
+                .header("Idempotency-Key", "idem-list-scope-pay-001")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"method\":\"WALLET\"}"))
+            .andExpect(status().isOk());
+
+        StorageSlot slot = storageSlotRepository.findByHubIdOrderByCodeAsc("HUB-0007").stream()
+            .filter(s -> s.getStatus() == SlotStatus.FREE && s.getSize() == ListingSize.M)
+            .findFirst()
+            .orElseThrow();
+        mockMvc.perform(post("/v1/hub/orders/" + orderId + "/check-in")
+                .header("Authorization", "Bearer " + staffToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"hubId\":\"HUB-0007\",\"slotId\":\"" + slot.getCode() + "\",\"photos\":[\"checkin-list.jpg\"]}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("STORED"));
+
+        Handover handover = handoverRepository.findByOrderId(orderId).orElseThrow();
+        mockMvc.perform(get("/v1/orders/" + orderId + "/pickup-code")
+                .header("Authorization", "Bearer " + buyerToken))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.orderId").value(orderId))
+            .andExpect(jsonPath("$.pickupCode").value(handover.getPickupCode()));
+
+        // Người bán và nhân viên Hub không được đọc mã nhận hàng.
+        mockMvc.perform(get("/v1/orders/" + orderId + "/pickup-code")
+                .header("Authorization", "Bearer " + sellerToken))
+            .andExpect(status().isForbidden());
+        mockMvc.perform(get("/v1/orders/" + orderId + "/pickup-code")
+                .header("Authorization", "Bearer " + staffToken))
+            .andExpect(status().isForbidden());
+    }
+
+    private java.util.List<String> offerIdsOf(MvcResult res) throws Exception {
+        return idsOf(res, "offerId");
+    }
+
+    private java.util.List<String> orderIdsOf(MvcResult res) throws Exception {
+        return idsOf(res, "orderId");
+    }
+
+    private java.util.List<String> listingIdsOf(MvcResult res) throws Exception {
+        return idsOf(res, "listingId");
+    }
+
+    private java.util.List<String> idsOf(MvcResult res, String field) throws Exception {
+        JsonNode items = objectMapper.readTree(res.getResponse().getContentAsString()).get("items");
+        java.util.List<String> ids = new java.util.ArrayList<>();
+        items.forEach(item -> ids.add(item.get(field).asText()));
+        return ids;
     }
 
     private String acceptOffer(String listingId, String buyerToken, String sellerToken, long price)

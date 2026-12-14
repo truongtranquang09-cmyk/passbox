@@ -25,7 +25,7 @@ export function WsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     return subscribeOrderEvents((e) => {
       // Contract chưa có "đơn của tôi": mọi đơn nhận được qua WS đều được nhớ để hiện ở /orders.
-      if (userId) rememberOrder(userId, e.orderId);
+      if (userId && 'orderId' in e) rememberOrder(userId, e.orderId);
       handleOrderEvent(e, { queryClient, notify });
     });
   }, [queryClient, notify, userId]);

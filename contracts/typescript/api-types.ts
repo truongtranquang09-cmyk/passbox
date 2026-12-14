@@ -158,6 +158,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/users/me/listings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Tin đăng của chính người gọi ở mọi trạng thái */
+        get: operations["listMyListings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/listings": {
         parameters: {
             query?: never;
@@ -367,6 +384,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/offers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Hộp thư đề xuất giá của chính người gọi, lọc theo vai trò mua/bán
+         * @description Chỉ trả về đề xuất mà người gọi là buyerId (role=BUYER) hoặc sellerId (role=SELLER); không xem được đề xuất của người khác.
+         */
+        get: operations["listMyOffers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/offers/{id}/respond": {
         parameters: {
             query?: never;
@@ -391,7 +428,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Danh sách đơn hàng của chính người gọi, lọc theo vai trò mua/bán
+         * @description Chỉ trả về đơn mà người gọi là buyerId (role=BUYER) hoặc sellerId (role=SELLER); không lộ đơn của người khác.
+         */
+        get: operations["listMyOrders"];
         put?: never;
         /** Tạo đơn hàng từ Offer đã chấp nhận (tính giá + phí 5% + VAT, hạn thanh toán 15 phút) */
         post: operations["createOrder"];
@@ -410,6 +451,26 @@ export interface paths {
         };
         /** Xem chi tiết đơn hàng, ba thành phần giá và các mốc thời hạn */
         get: operations["getOrder"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orders/{id}/pickup-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Người mua xem mã nhận hàng của đơn đã lưu kho tại Hub
+         * @description Chỉ buyerId của đơn được đọc mã; người bán và nhân viên Hub nhận 403.
+         */
+        get: operations["getPickupCode"];
         put?: never;
         post?: never;
         delete?: never;
@@ -463,6 +524,26 @@ export interface paths {
         put?: never;
         /** Webhook cổng thanh toán báo kết quả giao dịch (idempotent, HMAC X-Signature) */
         post: operations["handlePaymentWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hub/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Nhân viên Hub xem đơn đang xử lý tại đúng Hub của mình
+         * @description Chỉ trả về đơn có Handover HUB tại hubId gắn với nhân viên đang đăng nhập; nhân viên Hub khác nhận 403.
+         */
+        get: operations["listHubOrders"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1173,6 +1254,14 @@ export interface components {
             /** Format: date-time */
             orderDeadline?: string | null;
         };
+        OfferPage: {
+            items: components["schemas"]["OfferDto"][];
+            page: number;
+            size: number;
+            /** Format: int64 */
+            totalElements: number;
+            totalPages: number;
+        };
         CreateOrderRequest: {
             offerId: string;
             handoverType: components["schemas"]["HandoverType"];
@@ -1227,6 +1316,20 @@ export interface components {
             returnDeadline?: string | null;
             /** Format: date-time */
             evidenceReturnDeadline?: string | null;
+        };
+        OrderPage: {
+            items: components["schemas"]["OrderDto"][];
+            page: number;
+            size: number;
+            /** Format: int64 */
+            totalElements: number;
+            totalPages: number;
+        };
+        PickupCodeResponse: {
+            orderId: string;
+            pickupCode: string;
+            /** Format: date-time */
+            buyerDeadline?: string | null;
         };
         OrderPaymentRequest: {
             method: components["schemas"]["PaymentMethod"];
@@ -1890,6 +1993,33 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    listMyListings: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["ListingStatus"];
+                page?: components["parameters"]["PageParam"];
+                size?: components["parameters"]["SizeParam"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Danh sách tin đăng của chính người gọi */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListingPage"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     searchListings: {
         parameters: {
             query: {
@@ -2385,6 +2515,35 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    listMyOffers: {
+        parameters: {
+            query?: {
+                role?: "BUYER" | "SELLER";
+                status?: components["schemas"]["OfferStatus"];
+                page?: components["parameters"]["PageParam"];
+                size?: components["parameters"]["SizeParam"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Danh sách đề xuất của chính người gọi */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfferPage"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     respondToOffer: {
         parameters: {
             query?: never;
@@ -2414,6 +2573,35 @@ export interface operations {
             403: components["responses"]["ForbiddenError"];
             404: components["responses"]["NotFoundError"];
             409: components["responses"]["OfferConflictError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listMyOrders: {
+        parameters: {
+            query?: {
+                role?: "BUYER" | "SELLER";
+                status?: components["schemas"]["OrderStatus"];
+                page?: components["parameters"]["PageParam"];
+                size?: components["parameters"]["SizeParam"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Danh sách đơn hàng của chính người gọi */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderPage"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -2509,6 +2697,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrderDto"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getPickupCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Mã nhận hàng của đơn */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PickupCodeResponse"];
                 };
             };
             401: components["responses"]["UnauthorizedError"];
@@ -2655,6 +2869,34 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listHubOrders: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["OrderStatus"];
+                page?: components["parameters"]["PageParam"];
+                size?: components["parameters"]["SizeParam"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Danh sách đơn tại Hub của nhân viên */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderPage"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
             500: components["responses"]["InternalError"];
         };
     };

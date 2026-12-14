@@ -14,7 +14,7 @@ export function useOrderEvents(
   useEffect(
     () =>
       subscribeOrderEvents((e) => {
-        if (!orderId || e.orderId === orderId) ref.current(e);
+        if ('orderId' in e && (!orderId || e.orderId === orderId)) ref.current(e);
       }),
     [orderId],
   );

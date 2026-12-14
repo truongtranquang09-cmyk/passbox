@@ -11,6 +11,32 @@ import {
 import { handleOrderEvent } from './handlers';
 
 const samples: PassBoxWsOrderEvent[] = [
+  {
+    event: 'OFFER_RECEIVED',
+    offerId: 'F1',
+    listingId: 'L1',
+    buyerId: 'B1',
+    sellerId: 'S1',
+    price: 600000,
+    status: 'PENDING',
+  },
+  {
+    event: 'OFFER_RESPONDED',
+    offerId: 'F1',
+    parentOfferId: 'F1',
+    action: 'ACCEPT',
+    status: 'ACCEPTED',
+    price: 620000,
+  },
+  {
+    event: 'ORDER_CREATED',
+    orderId: 'O1',
+    offerId: 'F1',
+    listingId: 'L1',
+    buyerId: 'B1',
+    sellerId: 'S1',
+    totalAmount: 669600,
+  },
   { event: 'ORDER_ESCROWED', orderId: 'O1', sellerDeadline: '2026-01-02T05:10:00Z' },
   {
     event: 'PICKUP_READY',
@@ -43,8 +69,8 @@ const samples: PassBoxWsOrderEvent[] = [
 ];
 
 describe('sự kiện WS', () => {
-  it('có mẫu cho cả 11 sự kiện và đều mô tả được bằng tiếng Việt', () => {
-    expect(ORDER_EVENT_NAMES).toHaveLength(11);
+  it('có mẫu cho cả 14 sự kiện và đều mô tả được bằng tiếng Việt', () => {
+    expect(ORDER_EVENT_NAMES).toHaveLength(14);
     expect(samples.map((s) => s.event).sort()).toEqual([...ORDER_EVENT_NAMES].sort());
     for (const s of samples) {
       expect(isOrderEvent(s)).toBe(true);
@@ -62,7 +88,7 @@ describe('sự kiện WS', () => {
     const queryClient = new QueryClient();
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
     const notify = vi.fn();
-    handleOrderEvent(samples[1]!, { queryClient, notify });
+    handleOrderEvent(samples[4]!, { queryClient, notify });
     expect(getPickupCode('O1')).toBe('482913');
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['order', 'O1'] });
     expect(notify).toHaveBeenCalledWith(expect.stringContaining('Mã nhận hàng'), 'success');
@@ -71,8 +97,8 @@ describe('sự kiện WS', () => {
   it('sự kiện tranh chấp được lưu lại vì người mua/bán không có endpoint đọc hồ sơ', () => {
     const queryClient = new QueryClient();
     const deps = { queryClient, notify: vi.fn() };
-    handleOrderEvent(samples[7]!, deps);
-    handleOrderEvent(samples[9]!, deps);
+    handleOrderEvent(samples[10]!, deps);
+    handleOrderEvent(samples[12]!, deps);
     expect(getStoredDispute('O1')).toMatchObject({
       disputeId: 'D1',
       status: 'DECIDED',

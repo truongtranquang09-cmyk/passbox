@@ -31,5 +31,13 @@ export default defineConfig({
     setupFiles: ['./src/test/setup.ts'],
     css: false,
     exclude: ['e2e/**', 'node_modules/**'],
+    // Unit test dùng MSW với URL tuyệt đối; không phụ thuộc `.env` dùng cho dev (VITE_API_BASE_URL=/v1).
+    env: {
+      VITE_API_BASE_URL: 'http://localhost:4010',
+      VITE_WS_URL: 'ws://localhost:8080/ws/orders',
+      VITE_ENABLE_WS_SIMULATOR: 'true',
+    },
+    // 25 file jsdom chạy song song trên Windows làm waitFor mặc định 1s hết hạn; 2 worker ổn định.
+    maxWorkers: 2,
   },
 });
